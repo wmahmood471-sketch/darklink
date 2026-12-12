@@ -19,6 +19,7 @@ import pytest
 from going_dark.lxmf_transport import ACK_TITLE, TITLE, LxmfTransport
 from going_dark.relay import RelayNode
 from going_dark.report import Report, ValidationError
+from going_dark.scheduler import DeadlineScheduler
 from going_dark.simulation import main as sim_main
 from going_dark.simulation import run_simulation
 from going_dark.storage import DELIVERED, FAILED, INFLIGHT, ReportStore
@@ -86,6 +87,7 @@ def make_transport(label, node, *, ack_timeout=60.0):
     t.ack_timeout = ack_timeout
     t._pending = {}
     t._pending_lock = threading.Lock()
+    t._scheduler = DeadlineScheduler()
     t.outbox = []  # (peer_hash, content, title, on_failed)
 
     def _send_lxmf(peer_hash, content, title, *, on_failed=None):
@@ -117,6 +119,7 @@ def pair(tmp_path):
     for t in (ta, tb):
         for key in list(t._pending):
             t._take_pending(key)
+        t._scheduler.close()
     a_store.close()
     b_store.close()
 
@@ -270,6 +273,7 @@ def test_ack_timeout_marks_failed(tmp_path):
     while a.store.delivery_status(r.id, B_HASH) != FAILED and time.monotonic() < deadline:
         time.sleep(0.02)
     assert a.store.delivery_status(r.id, B_HASH) == FAILED
+    ta._scheduler.close()
     a.store.close()
 
 

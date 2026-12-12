@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Callable, Protocol
 
 from .report import DEFAULT_TTL_SECONDS, Report, ValidationError, validate_label
-from .storage import DELIVERED, FAILED, INFLIGHT, ReportStore
+from .storage import DELIVERED, FAILED, INFLIGHT, ReportConflict, ReportStore, same_content
 
 log = logging.getLogger(__name__)
 
@@ -100,10 +100,19 @@ class RelayNode:
             log.warning("[%s] rejected payload from %s: %s", self.label, from_peer, exc)
             return IngestResult("rejected", reason=str(exc))
 
-        if self.store.has_report(incoming.id):
+        existing = self.store.get_report(incoming.id)
+        if existing is not None:
+            # Same id: only a genuine copy (differing at most in hop_trail) is a
+            # duplicate. Anything else is a conflicting report reusing the id;
+            # it is rejected and not acknowledged.
+            if not same_content(existing, incoming):
+                return self._conflict(incoming, from_peer)
             if from_peer is not None:
-                self.store.add_report(incoming, received_from=from_peer, now=now)
-            return IngestResult("duplicate", incoming)
+                try:
+                    self.store.add_report(incoming, received_from=from_peer, now=now)
+                except ReportConflict:
+                    return self._conflict(incoming, from_peer)
+            return IngestResult("duplicate", existing)
 
         if self.label in incoming.hop_trail:
             # We relayed it before but have since purged it; do not loop.
@@ -113,12 +122,21 @@ class RelayNode:
         except ValidationError as exc:
             return IngestResult("rejected", incoming, str(exc))
 
-        if not self.store.add_report(local, received_from=from_peer, now=now):
+        try:
+            inserted = self.store.add_report(local, received_from=from_peer, now=now)
+        except ReportConflict:  # a different report with this id won a race
+            return self._conflict(incoming, from_peer)
+        if not inserted:
             return IngestResult("duplicate", local)  # lost a race with another thread
         log.info("[%s] stored %s %s via %s", self.label, local.category, local.id, list(local.hop_trail))
         if self.on_report:
             self.on_report(local)
         return IngestResult("stored", local)
+
+    def _conflict(self, incoming: Report, from_peer: str | None) -> IngestResult:
+        log.warning("[%s] rejected report %s from %s: id reused with different content",
+                    self.label, incoming.id, from_peer)
+        return IngestResult("rejected", incoming, "conflict: id already used by a different report")
 
     def peer_seen(self, peer_hash: str, label: str) -> None:
         """Record a peer announce and immediately try to forward to it.

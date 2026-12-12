@@ -29,7 +29,8 @@ going_dark/
   report.py          Emergency report model (help / hazard / resource), validation, JSON wire format
   storage.py         SQLite: reports (de-duplicated by UUID), peers, per-peer delivery state, expiry purge
   relay.py           Transport-agnostic store-and-forward rules (RelayNode)
-  lxmf_transport.py  Reticulum + LXMF adapter (identity, announces, DIRECT delivery with proof)
+  lxmf_transport.py  Reticulum + LXMF adapter (identity, announces, DIRECT delivery, application ACKs)
+  scheduler.py       Single-thread deadline scheduler used for ACK timeouts
   rns_config.py      Writes a per-node Reticulum config (explicit TCP interfaces, no shared instance)
   node.py            CLI: init / run / report / list / peers
   simulation.py      A -> B -> C localhost simulation driver
@@ -77,13 +78,22 @@ docs/LIMITATIONS.md  Technical limitations and open risks
    `delivered` for that peer. An LXMF failure or no ACK within 60 s marks it
    `failed` and it is retried (up to 10 attempts, reset whenever the peer
    announces again). Messages whose LXMF signature was not validated are
-   dropped and not acknowledged.
+   dropped and not acknowledged. All ACK deadlines are handled by one shared
+   scheduler thread per process (`scheduler.py`), not one timer per send.
 4. The receiver validates, drops duplicates (by `id`) and expired reports,
    appends its label to `hop_trail`, stores it, and becomes a relay for it.
+   A copy only counts as a duplicate if every field except `hop_trail` matches
+   the stored report; a report that reuses a stored `id` with different
+   content is rejected and not acknowledged, and the stored report is kept.
    Reports are never sent back to the peer they came from, or to a peer whose
    label already appears in the hop trail.
 5. Expired reports are not accepted, listed or forwarded, and are deleted from
    SQLite every 60 s.
+6. The SQLite schema is versioned with `PRAGMA user_version`. Opening a
+   database written before application ACKs existed (version 0) runs a
+   one-time migration that turns its `delivered` rows back into retryable
+   `failed` rows with a fresh attempt budget, because those rows were set from
+   a bare LXMF proof. Peers that already have the report just re-ACK it.
 
 Reticulum transport (routing) is **disabled** on purpose, so in the A → B → C
 setup Reticulum cannot route A ↔ C directly. Only B's application-level

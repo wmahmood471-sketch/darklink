@@ -90,6 +90,19 @@ Recorded 2026-12-12. Update this file as items are verified or resolved.
   is expired, and a node also rejects any report that already lists its own
   label.
 * **No edit or revoke.** A report cannot be updated or withdrawn once sent.
+* **First copy of an id wins.** A report that reuses a stored `id` with any
+  different field other than `hop_trail` is rejected as a conflict and not
+  acknowledged. This stops a relay from silently replacing a report, but
+  whichever version a node sees first is kept; nodes that first saw a forged
+  version keep that version. There is no end-to-end signature to decide which
+  is genuine.
+* **Migration re-sends some reports once.** Databases with
+  `PRAGMA user_version` 0 (all databases created before this change,
+  including ones created by the first ACK-aware build) have every
+  `delivered` row reset to `failed` when first opened. Peers that already
+  have those reports receive them once more, treat them as duplicates and
+  re-ACK them. This costs some bandwidth after upgrade; it does not create
+  duplicate rows.
   It disappears only when it expires.
 
 ## 4. Platform risks (from research, not yet tested)

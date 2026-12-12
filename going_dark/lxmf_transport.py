@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Callable
 
 from .report import ValidationError, validate_label
+from .scheduler import DeadlineScheduler
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +38,18 @@ TITLE = "going-dark/report/1"
 ACK_TITLE = "going-dark/ack/1"  # content: the report id the receiver has committed
 ACK_TIMEOUT_SECONDS = 60.0
 ASPECT_FILTER = "lxmf.delivery"
+
+_shared_scheduler: DeadlineScheduler | None = None
+_shared_scheduler_lock = threading.Lock()
+
+
+def shared_ack_scheduler() -> DeadlineScheduler:
+    """The process-wide scheduler for ACK deadlines (one thread for all sends)."""
+    global _shared_scheduler
+    with _shared_scheduler_lock:
+        if _shared_scheduler is None:
+            _shared_scheduler = DeadlineScheduler(name="going-dark-ack-deadlines")
+        return _shared_scheduler
 
 
 class PeerUnreachable(RuntimeError):
@@ -51,6 +64,7 @@ class LxmfTransport:
         *,
         on_message: Callable[[bytes, str], object] | None = None,
         on_peer: Callable[[str, str], None] | None = None,
+        scheduler: DeadlineScheduler | None = None,
     ):
         import LXMF  # noqa: N811 — upstream module names
         import RNS
@@ -62,9 +76,10 @@ class LxmfTransport:
         self.on_message = on_message
         self.on_peer = on_peer
         self.ack_timeout = ACK_TIMEOUT_SECONDS
-        # (peer_hash, report_id) -> (attempt token, on_delivered, on_failed)
+        # (peer_hash, report_id) -> [attempt token, on_delivered, on_failed, deadline handle]
         self._pending: dict = {}
         self._pending_lock = threading.Lock()
+        self._scheduler = scheduler if scheduler is not None else shared_ack_scheduler()
 
         self.reticulum = RNS.Reticulum(configdir=str(self.node_dir / "reticulum"))
 
@@ -105,7 +120,10 @@ class LxmfTransport:
         key = (peer_hash, report_id)
         token = object()  # identifies this attempt; a retry replaces it
         with self._pending_lock:
-            self._pending[key] = (token, on_delivered, on_failed)
+            old = self._pending.get(key)
+            self._pending[key] = [token, on_delivered, on_failed, None]
+        if old is not None:
+            self._scheduler.cancel(old[3])  # superseded attempt: drop its deadline
 
         def fail(_m=None) -> None:
             cb = self._take_pending(key, token)
@@ -119,9 +137,15 @@ class LxmfTransport:
         except Exception:
             self._take_pending(key, token)
             raise
-        timer = threading.Timer(self.ack_timeout, fail)
-        timer.daemon = True
-        timer.start()
+        # One shared scheduler thread handles every ACK deadline.
+        handle = self._scheduler.schedule(self.ack_timeout, fail)
+        with self._pending_lock:
+            entry = self._pending.get(key)
+            if entry is not None and entry[0] is token:
+                entry[3] = handle
+                handle = None
+        if handle is not None:  # attempt already settled (e.g. synchronous LXMF failure)
+            self._scheduler.cancel(handle)
 
     def _send_lxmf(self, peer_hash: str, content: str, title: str, *, on_failed=None) -> None:
         RNS, LXMF = self._RNS, self._LXMF
@@ -138,12 +162,15 @@ class LxmfTransport:
         self.router.handle_outbound(message)
 
     def _take_pending(self, key, token=None):
-        """Pop the pending attempt for ``key`` (only if it is ``token``, when given)."""
+        """Pop the pending attempt for ``key`` (only if it is ``token``, when given)
+        and cancel its ACK deadline."""
         with self._pending_lock:
             entry = self._pending.get(key)
             if entry is None or (token is not None and entry[0] is not token):
                 return None
-            return self._pending.pop(key)
+            self._pending.pop(key)
+        self._scheduler.cancel(entry[3])
+        return entry
 
     # ------------------------------------------------------------------ #
     # Inbound

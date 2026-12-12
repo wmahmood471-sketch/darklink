@@ -8,6 +8,13 @@
   whether the report was received from that peer, is in flight, was delivered
   or failed. It survives process restarts, so a relay that was switched off
   resumes forwarding when it comes back.
+* Conflicts: a report reusing a stored id with different immutable content
+  (anything except ``hop_trail``) raises :class:`ReportConflict` and changes
+  nothing; it is neither stored nor treated as a duplicate.
+* Migrations: ``PRAGMA user_version`` records the schema version. Databases
+  from before application ACKs (version 0) had ``delivered`` rows set on a
+  bare LXMF delivery proof; migration 1 turns those back into retryable
+  ``failed`` rows exactly once.
 
 The store is safe to share between threads (one connection guarded by a lock)
 and between processes on the same machine (SQLite WAL + busy timeout), which
@@ -17,6 +24,7 @@ is how the CLI adds reports to a running node.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import sys
 import threading
@@ -25,6 +33,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .report import MAX_HOPS, Report, ValidationError, sort_reports
+
+log = logging.getLogger(__name__)
 
 # Delivery states
 RECEIVED = "received"    # we got the report from this peer: never send it back
@@ -63,6 +73,13 @@ CREATE TABLE IF NOT EXISTS deliveries (
 );
 """
 
+# Bump when adding a migration to _migrate().
+SCHEMA_VERSION = 1
+
+
+class ReportConflict(ValidationError):
+    """A report reuses an existing id but differs in immutable content."""
+
 
 class ReportStore:
     def __init__(self, path: str | Path):
@@ -81,8 +98,36 @@ class ReportStore:
             if self.path != ":memory:":
                 self._db.execute("PRAGMA journal_mode = WAL")
             with self._tx():
+                version = self._db.execute("PRAGMA user_version").fetchone()[0]
+                fresh = self._db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reports'"
+                ).fetchone() is None
                 for stmt in filter(str.strip, _SCHEMA.split(";")):
                     self._db.execute(stmt)
+                if not fresh:
+                    self._migrate(version)
+                # PRAGMA user_version is part of this transaction, so a crash
+                # mid-migration leaves the old version and it simply reruns.
+                self._db.execute(f"PRAGMA user_version = {max(version, SCHEMA_VERSION)}")
+
+    def schema_version(self) -> int:
+        with self._lock:
+            return self._db.execute("PRAGMA user_version").fetchone()[0]
+
+    def _migrate(self, version: int) -> None:
+        """Upgrade an existing database from ``version``. Runs inside _tx."""
+        if version < 1:
+            # Pre-ACK databases marked a report "delivered" on a transport-level
+            # LXMF proof, even when the receiver rejected it or failed to store
+            # it. Those rows cannot be trusted: make them retryable with a fresh
+            # attempt budget. A retry to a peer that does have the report is a
+            # harmless duplicate that the peer simply re-ACKs.
+            cur = self._db.execute(
+                "UPDATE deliveries SET status = ?, attempts = 0 WHERE status = ?",
+                (FAILED, DELIVERED),
+            )
+            if cur.rowcount:
+                log.info("migration 1: %d legacy delivered row(s) made retryable", cur.rowcount)
 
     def close(self) -> None:
         with self._lock:
@@ -112,7 +157,10 @@ class ReportStore:
     ) -> bool:
         """Store ``report``. Returns ``True`` if new, ``False`` if duplicate.
 
-        Raises :class:`ValidationError` if the report has already expired.
+        Raises :class:`ValidationError` if the report has already expired, and
+        :class:`ReportConflict` (storing nothing, recording no delivery) if a
+        report with the same id but different immutable content is stored.
+        Only ``hop_trail`` may differ between copies of the same report.
         If ``received_from`` is given, the report is marked as received from
         that peer so it is never echoed back.
         """
@@ -120,6 +168,9 @@ class ReportStore:
         if report.is_expired(now_i):
             raise ValidationError("report has expired")
         with self._tx():
+            row = self._db.execute("SELECT * FROM reports WHERE id = ?", (report.id,)).fetchone()
+            if row is not None and not same_content(_row_to_report(row), report):
+                raise ReportConflict(f"report id {report.id} already stored with different content")
             cur = self._db.execute(
                 "INSERT OR IGNORE INTO reports (id, category, text, lat, lon, created_at,"
                 " expires_at, hop_trail, stored_at, received_from)"
@@ -281,6 +332,13 @@ class ReportStore:
             "   updated_at = excluded.updated_at",
             (report_id, peer_hash, status, bump, now_i, RECEIVED, DELIVERED, bump),
         )
+
+
+def same_content(a: Report, b: Report) -> bool:
+    """True if ``a`` and ``b`` agree on every immutable field (all but hop_trail)."""
+    return (a.id, a.v, a.category, a.text, a.lat, a.lon, a.created_at, a.expires_at) == (
+        b.id, b.v, b.category, b.text, b.lat, b.lon, b.created_at, b.expires_at
+    )
 
 
 def _row_to_report(row: sqlite3.Row) -> Report:
