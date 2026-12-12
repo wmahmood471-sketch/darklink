@@ -6,8 +6,11 @@
 * Peers are discovered from ``lxmf.delivery`` announces heard on the node's
   interfaces. Peer IDs are the hex LXMF delivery destination hashes.
 * Reports are sent as LXMF messages (``DIRECT`` method, i.e. over a Reticulum
-  link, which gives a delivery proof) with title :data:`TITLE` and the report
-  JSON as content.
+  link) with title :data:`TITLE` and the report JSON as content.
+* Messages whose LXMF signature was not validated are dropped.
+* A report counts as delivered only when the receiver sends back a signed
+  :data:`ACK_TITLE` message naming the report id, which it does after the
+  report is committed to its SQLite store (or was already stored).
 
 ``RNS`` and ``LXMF`` are imported lazily so the rest of the package (and its
 unit tests) work without them installed.
@@ -20,7 +23,9 @@ versions if upstream changes them.
 
 from __future__ import annotations
 
+import json
 import logging
+import threading
 from pathlib import Path
 from typing import Callable
 
@@ -29,6 +34,8 @@ from .report import ValidationError, validate_label
 log = logging.getLogger(__name__)
 
 TITLE = "going-dark/report/1"
+ACK_TITLE = "going-dark/ack/1"  # content: the report id the receiver has committed
+ACK_TIMEOUT_SECONDS = 60.0
 ASPECT_FILTER = "lxmf.delivery"
 
 
@@ -54,6 +61,10 @@ class LxmfTransport:
         self.node_dir = Path(node_dir)
         self.on_message = on_message
         self.on_peer = on_peer
+        self.ack_timeout = ACK_TIMEOUT_SECONDS
+        # (peer_hash, report_id) -> (attempt token, on_delivered, on_failed)
+        self._pending: dict = {}
+        self._pending_lock = threading.Lock()
 
         self.reticulum = RNS.Reticulum(configdir=str(self.node_dir / "reticulum"))
 
@@ -85,6 +96,34 @@ class LxmfTransport:
     # Transport protocol
     # ------------------------------------------------------------------ #
     def send(self, peer_hash, payload, on_delivered, on_failed) -> None:
+        """Send a report. ``on_delivered`` fires only when ``peer_hash`` returns
+        a signed application ACK for this report id (sent after the peer
+        committed it to SQLite). An LXMF delivery proof alone is not enough.
+        ``on_failed`` fires on LXMF failure or when no ACK arrives within
+        ``ack_timeout`` seconds, returning the report to the retry path."""
+        report_id = json.loads(payload)["id"]
+        key = (peer_hash, report_id)
+        token = object()  # identifies this attempt; a retry replaces it
+        with self._pending_lock:
+            self._pending[key] = (token, on_delivered, on_failed)
+
+        def fail(_m=None) -> None:
+            cb = self._take_pending(key, token)
+            if cb is not None:
+                cb[2]()  # on_failed
+
+        try:
+            # The LXMF delivery proof is deliberately ignored: it only says the
+            # bytes arrived, not that the receiver validated and stored them.
+            self._send_lxmf(peer_hash, payload.decode("utf-8"), TITLE, on_failed=fail)
+        except Exception:
+            self._take_pending(key, token)
+            raise
+        timer = threading.Timer(self.ack_timeout, fail)
+        timer.daemon = True
+        timer.start()
+
+    def _send_lxmf(self, peer_hash: str, content: str, title: str, *, on_failed=None) -> None:
         RNS, LXMF = self._RNS, self._LXMF
         dest_hash = bytes.fromhex(peer_hash)
         identity = RNS.Identity.recall(dest_hash)
@@ -92,16 +131,19 @@ class LxmfTransport:
             RNS.Transport.request_path(dest_hash)
             raise PeerUnreachable(f"identity for {peer_hash} not known yet")
         dest = RNS.Destination(identity, RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
-        message = LXMF.LXMessage(
-            dest,
-            self.destination,
-            payload.decode("utf-8"),
-            TITLE,
-            desired_method=LXMF.LXMessage.DIRECT,
-        )
-        message.register_delivery_callback(lambda _m: on_delivered())
-        message.register_failed_callback(lambda _m: on_failed())
+        message = LXMF.LXMessage(dest, self.destination, content, title,
+                                 desired_method=LXMF.LXMessage.DIRECT)
+        if on_failed is not None:
+            message.register_failed_callback(on_failed)
         self.router.handle_outbound(message)
+
+    def _take_pending(self, key, token=None):
+        """Pop the pending attempt for ``key`` (only if it is ``token``, when given)."""
+        with self._pending_lock:
+            entry = self._pending.get(key)
+            if entry is None or (token is not None and entry[0] is not token):
+                return None
+            return self._pending.pop(key)
 
     # ------------------------------------------------------------------ #
     # Inbound
@@ -111,19 +153,52 @@ class LxmfTransport:
             title = message.title_as_string()
         except Exception:
             title = ""
-        if title != TITLE:
+        if title not in (TITLE, ACK_TITLE):
             log.info("[%s] ignoring non-Going-Dark LXMF message (title=%r)", self.label, title)
             return
         source = message.source_hash.hex()
-        if not getattr(message, "signature_validated", False):
-            # Happens when we have not yet heard the sender's announce. The
-            # report content is unverified community data either way.
-            log.warning("[%s] LXMF signature from %s not validated", self.label, source)
+        if getattr(message, "signature_validated", False) is not True:
+            # Usually: the sender's announce has not been heard yet. Drop it;
+            # no ACK is sent, so the sender retries once we know its identity.
+            log.warning("[%s] dropping %s from %s: LXMF signature not validated",
+                        self.label, title, source)
+            return
         content = message.content
-        if isinstance(content, str):
-            content = content.encode("utf-8")
-        if self.on_message:
-            self.on_message(content, source)
+        try:
+            if isinstance(content, str):
+                content = content.encode("utf-8")
+            content = bytes(content)
+        except (UnicodeEncodeError, TypeError, ValueError):
+            log.warning("[%s] dropping %s from %s: content is not valid UTF-8 text",
+                        self.label, title, source)
+            return
+
+        if title == ACK_TITLE:
+            self._on_ack(content, source)
+            return
+        if not self.on_message:
+            return
+        try:
+            result = self.on_message(content, source)
+        except Exception:
+            log.exception("[%s] failed to ingest report from %s; not acknowledging", self.label, source)
+            return
+        if getattr(result, "committed", False):
+            try:
+                self._send_lxmf(source, result.report.id, ACK_TITLE)
+            except Exception:  # sender will time out and retry; the retry is a duplicate -> re-ACK
+                log.exception("[%s] could not send ACK for %s to %s", self.label, result.report.id, source)
+
+    def _on_ack(self, content: bytes, source: str) -> None:
+        try:
+            report_id = content.decode("ascii").strip()
+        except UnicodeDecodeError:
+            return
+        cb = self._take_pending((source, report_id))
+        if cb is None:
+            log.debug("[%s] ignoring unexpected ACK for %r from %s", self.label, report_id, source)
+            return
+        cb[1]()  # on_delivered
 
     def _on_announce(self, destination_hash: bytes, app_data) -> None:
         if destination_hash == self.destination.hash:

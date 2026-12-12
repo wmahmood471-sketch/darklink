@@ -29,7 +29,7 @@ from .report import MAX_HOPS, Report, ValidationError, sort_reports
 # Delivery states
 RECEIVED = "received"    # we got the report from this peer: never send it back
 INFLIGHT = "inflight"    # handed to the transport, awaiting result
-DELIVERED = "delivered"  # transport confirmed delivery
+DELIVERED = "delivered"  # peer ACKed that it committed the report to its store
 FAILED = "failed"        # transport gave up; eligible for retry
 
 _SCHEMA = """

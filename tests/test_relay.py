@@ -54,8 +54,13 @@ class FakeTransport:
             on_failed()
             return
         self.net.sent.append((self.me, peer_hash, json.loads(payload)["id"]))
-        self.net.nodes[peer_hash].receive(payload, self.me)
-        on_delivered()
+        result = self.net.nodes[peer_hash].receive(payload, self.me)
+        # Mirrors the LXMF transport: only an application ACK (sent after the
+        # receiver committed the report) counts as delivery.
+        if result.committed:
+            on_delivered()
+        else:
+            on_failed()
 
 
 class SilentTransport:

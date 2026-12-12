@@ -70,10 +70,14 @@ docs/LIMITATIONS.md  Technical limitations and open risks
 2. When a node hears an `lxmf.delivery` announce it records the sender as a
    peer and immediately offers it every stored, unexpired report the peer does
    not have.
-3. Reports are sent as LXMF `DIRECT` messages (over a Reticulum link, with a
-   delivery proof). A delivery proof marks the report `delivered` for that
-   peer; a failure marks it `failed` and it is retried (up to 10 attempts,
-   reset whenever the peer announces again).
+3. Reports are sent as LXMF `DIRECT` messages (over a Reticulum link). The
+   LXMF delivery proof is *not* treated as delivery: the receiver sends back a
+   signed application ACK only after the report is committed to its SQLite
+   store (or was already stored), and only that ACK marks the report
+   `delivered` for that peer. An LXMF failure or no ACK within 60 s marks it
+   `failed` and it is retried (up to 10 attempts, reset whenever the peer
+   announces again). Messages whose LXMF signature was not validated are
+   dropped and not acknowledged.
 4. The receiver validates, drops duplicates (by `id`) and expired reports,
    appends its label to `hop_trail`, stores it, and becomes a relay for it.
    Reports are never sent back to the peer they came from, or to a peer whose
@@ -120,7 +124,7 @@ Expected output (abridged):
 [1] starting B (TCP server 127.0.0.1:42420) and A (client)
     created HELP report <uuid> on A
     B stored the report
-    A recorded LXMF delivery proof from B
+    A recorded B's signed application ACK (B committed the report)
 [2] stopping A (A stays offline from now on)
 [3] restarting B (report must survive in B's SQLite store)
 [4] starting C (has never been connected to A)
@@ -131,7 +135,8 @@ PASS (localhost simulation only)
 ```
 
 Per-node logs are written to `sim/node_a.log`, `sim/node_b.log` and
-`sim/node_c.log`. The `sim/` directory is deleted and recreated on every run.
+`sim/node_c.log`. `--work-dir` must not exist yet: the simulation refuses an
+existing path and never deletes anything, so pick a fresh directory per run.
 
 ### Run nodes by hand (three terminals)
 

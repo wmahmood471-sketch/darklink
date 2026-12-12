@@ -186,7 +186,11 @@ class Report:
             lat=lat,
             lon=lon,
         )
-        if len(report.to_bytes()) > MAX_ENCODED_BYTES:
+        try:
+            encoded = report.to_bytes()
+        except UnicodeEncodeError as exc:  # e.g. a lone surrogate from a JSON "\ud800" escape
+            raise ValidationError("report contains text that is not valid Unicode") from exc
+        if len(encoded) > MAX_ENCODED_BYTES:
             raise ValidationError(f"encoded report larger than {MAX_ENCODED_BYTES} bytes")
         return report
 
@@ -270,7 +274,11 @@ def _not_int(value: Any) -> bool:
 def _coord(value: Any, name: str, limit: float) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValidationError(f"{name} must be a number")
+    # Bounds check first: float() raises OverflowError for huge ints (10**400).
+    # int/float comparisons are exact in Python; NaN fails the comparison.
+    if not -limit <= value <= limit:
+        raise ValidationError(f"{name} must be between -{limit} and {limit}")
     value = float(value)
-    if not math.isfinite(value) or not -limit <= value <= limit:
+    if not math.isfinite(value):
         raise ValidationError(f"{name} must be between -{limit} and {limit}")
     return value

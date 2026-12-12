@@ -25,7 +25,6 @@ Scenario:
 from __future__ import annotations
 
 import argparse
-import shutil
 import subprocess
 import sys
 import time
@@ -142,8 +141,8 @@ def run_simulation(work_dir: Path, port: int = 42420, *, announce_interval: floa
 
     result = SimResult()
     work_dir = Path(work_dir)
-    if work_dir.exists():
-        shutil.rmtree(work_dir)
+    # Never delete anything: the work dir must be a fresh path. mkdir() without
+    # exist_ok is the exclusive creation step and raises FileExistsError.
     work_dir.mkdir(parents=True)
     endpoint = f"127.0.0.1:{port}"
     dirs = {n: work_dir / f"node_{n.lower()}" for n in "ABC"}
@@ -181,9 +180,9 @@ def run_simulation(work_dir: Path, port: int = 42420, *, announce_interval: floa
             finally:
                 store.close()
 
-        _wait_for(a_delivered, timeout, "A to receive B's delivery proof", [procs["A"], procs["B"]])
+        _wait_for(a_delivered, timeout, "A to receive B's application ACK", [procs["A"], procs["B"]])
         result.a_marked_delivered_to_b = True
-        say("    A recorded LXMF delivery proof from B")
+        say("    A recorded B's signed application ACK (B committed the report)")
 
         say("[2] stopping A (A stays offline from now on)")
         procs["A"].stop()
@@ -222,14 +221,20 @@ def run_simulation(work_dir: Path, port: int = 42420, *, announce_interval: floa
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--work-dir", default="sim", help="scratch directory (deleted and recreated)")
+    p.add_argument("--work-dir", default="sim",
+                   help="scratch directory; must not exist yet (it is created, never deleted)")
     p.add_argument("--port", type=int, default=42420)
     p.add_argument("--announce-interval", type=float, default=3.0)
     p.add_argument("--timeout", type=float, default=90.0)
     p.add_argument("--rns-loglevel", type=int, default=3)
     args = p.parse_args(argv)
-    result = run_simulation(Path(args.work_dir), args.port, announce_interval=args.announce_interval,
-                            timeout=args.timeout, rns_loglevel=args.rns_loglevel)
+    try:
+        result = run_simulation(Path(args.work_dir), args.port, announce_interval=args.announce_interval,
+                                timeout=args.timeout, rns_loglevel=args.rns_loglevel)
+    except FileExistsError:
+        print(f"error: --work-dir {args.work_dir} already exists; choose a fresh path "
+              "(the simulation never deletes existing files)", file=sys.stderr)
+        return 2
     return 0 if result.ok else 1
 
 

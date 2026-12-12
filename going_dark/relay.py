@@ -33,7 +33,11 @@ class Transport(Protocol):
         on_failed: Callable[[], None],
     ) -> None:
         """Send ``payload`` to ``peer_hash``. Exactly one callback should fire
-        eventually; it may fire synchronously or from another thread."""
+        eventually; it may fire synchronously or from another thread.
+
+        ``on_delivered`` must only fire once the receiving node has confirmed
+        that it committed the report to its store (an application-level ACK),
+        not merely on a transport-level delivery proof."""
 
 
 @dataclass(frozen=True)
@@ -41,6 +45,12 @@ class IngestResult:
     status: str  # "stored" | "duplicate" | "rejected"
     report: Report | None = None
     reason: str = ""
+
+    @property
+    def committed(self) -> bool:
+        """True when the report is durably in the local store (newly inserted
+        or already present), i.e. the sender may be told it was delivered."""
+        return self.status in ("stored", "duplicate") and self.report is not None
 
 
 class RelayNode:

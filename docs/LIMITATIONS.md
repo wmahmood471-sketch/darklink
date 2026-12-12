@@ -58,10 +58,13 @@ Recorded 2026-12-12. Update this file as items are verified or resolved.
   OS has not released the port yet, B's interface may fail to bind
   (`panic_on_interface_error = No` keeps the process alive). Check
   `sim/node_b.log` if step 4 times out.
-* **Unvalidated LXMF signatures are accepted.** If a message arrives before
+* **Unvalidated LXMF signatures are rejected.** If a message arrives before
   the sender's announce has been heard, LXMF cannot validate its signature.
-  Such messages are still ingested, with a warning in the log, so that
-  reports are not lost. The content is unverified community data either way.
+  Such messages (reports and ACKs) are dropped with a warning in the log.
+  Because no ACK is sent, the sender retries after the ACK timeout, by which
+  time the identity is usually known. A valid signature only proves which
+  node sent the message; the report content is still unverified community
+  data.
 
 ## 3. Data, trust and security
 
