@@ -143,12 +143,32 @@ def cmd_peers(args) -> int:
     return 0
 
 
+def warn_outdated_config(node_dir: Path) -> bool:
+    """Warn if the node's Reticulum config predates the ``[stamps]`` section.
+
+    Such a node needs minutes of proof-of-work before its first announce and
+    rejects announces from up-to-date nodes. Returns True if it warned."""
+    try:
+        text = (Path(node_dir) / "reticulum" / "config").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if "[stamps]" in text:
+        return False
+    print(f"WARNING: {node_dir}/reticulum/config was written by an older Going Dark version "
+          "(no [stamps] section). This node may take minutes to become discoverable and "
+          "will not hear up-to-date nodes. Re-run `init` with the same --label/--listen/"
+          "--connect options; that rewrites only the Reticulum config and keeps the "
+          "identity and reports.", file=sys.stderr, flush=True)
+    return True
+
+
 def cmd_run(args) -> int:  # pragma: no cover — needs RNS; exercised by the integration test
     from .lxmf_transport import LxmfTransport
     from .relay import RelayNode
 
     node_dir = Path(args.node_dir)
     label = load_label(node_dir)
+    warn_outdated_config(node_dir)
     store = ReportStore(db_path(node_dir))
     transport = LxmfTransport(label, node_dir)
     node = RelayNode(label, store, transport)
@@ -158,6 +178,10 @@ def cmd_run(args) -> int:  # pragma: no cover — needs RNS; exercised by the in
     logging.getLogger(__name__).info("node %s running, LXMF address %s", label, transport.address)
     print(f"[{label}] running; LXMF address {transport.address}", flush=True)
 
+    # A peer is "fresh" if heard within ~3 announce intervals; one that was
+    # not gets an announce back before it is offered reports.
+    transport.peer_fresh_seconds = max(90.0, 3 * args.announce_interval)
+    transport.poll_interfaces()  # record which interfaces are up before the startup announce
     transport.announce()
     next_announce = time.monotonic() + args.announce_interval
     next_purge = time.monotonic()
@@ -183,6 +207,8 @@ def cmd_run(args) -> int:  # pragma: no cover — needs RNS; exercised by the in
         if now >= next_announce:
             transport.announce()
             next_announce = now + args.announce_interval
+        transport.poll_interfaces()  # announce on links that (re)connected since the last tick
+        transport.retry_held()  # verify messages whose sender's identity has since arrived
         node.flush()
         time.sleep(1)
 

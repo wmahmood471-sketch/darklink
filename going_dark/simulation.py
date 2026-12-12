@@ -48,6 +48,9 @@ def _env() -> dict[str, str]:
 
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(_REPO_ROOT), env.get("PYTHONPATH")]))
+    # Node output goes to a log file. Without this it is block-buffered and
+    # lost when the node is stopped with SIGTERM, leaving the logs empty.
+    env["PYTHONUNBUFFERED"] = "1"
     return env
 
 
@@ -79,7 +82,7 @@ class _Proc:
     def start(self) -> None:
         log = open(self.log_path, "ab")
         self.proc = subprocess.Popen(
-            _python_cmd("run", "--node-dir", str(self.node_dir),
+            _python_cmd("-v", "run", "--node-dir", str(self.node_dir),
                         "--announce-interval", str(self.announce_interval)),
             stdout=log,
             stderr=subprocess.STDOUT,

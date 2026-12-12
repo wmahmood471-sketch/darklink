@@ -5,23 +5,24 @@ Recorded 2026-12-12. Update this file as items are verified or resolved.
 ## 1. Verification status (read first)
 
 * **Test results (2026-12-12, macOS, Python 3.15.2, rns 1.6.2, lxmf 1.3.2).**
-  All unit and web integration tests pass (246 passed with Reticulum tests
-  skipped; 11 optional `segno` cross-checks skipped because `segno` was not
-  installed). The real Reticulum/LXMF A → B → C localhost simulation
-  **fails intermittently**:
-  * Latest check, 3 consecutive runs: **2 passed, 1 failed** (timed out
-    after ~93 s; failing step not captured).
-  * Earlier runs timed out once at "B stores the report" (B logged
-    `LXMF signature not validated` for A's message: it arrived before B had
-    processed A's announce) and once at "C stores the report".
-  * The Phase 1 commit fails the same way, so this predates Phase 2.
-
-  Likely contributors (not yet confirmed): a message sent before the
-  receiver has processed the sender's announce is dropped, and the retry
-  only happens after the 60 s ACK timeout, which leaves little margin inside
-  the test's 90 s budget. B's restart on the same TCP port may also fail to
-  bind. The root cause has **not** been fixed. Until the test passes
-  reliably, treat multi-hop relaying as *unverified* even on localhost.
+  Before the reliability fixes the localhost A → B → C simulation failed
+  intermittently (1 of 8 runs passed under parallel load). Root causes found
+  in per-node logs, and fixed: Reticulum 1.6 announce proof-of-work delaying
+  discovery by minutes; reports reaching a peer before it knew the sender's
+  identity; a fixed 60 s wait before retrying after a delivery proof; and no
+  announce on links that reconnected. After the fixes: full suite 264 passed,
+  11 skipped; 42 of 42 localhost simulation runs passed (details in the
+  README). This is still **localhost only**.
+* **Cheaper announce proof-of-work (deliberate trade-off).** Going Dark
+  configs set `destination_value = 16`, `destination_cost = 15` instead of
+  Reticulum's defaults (25 / 23.5). Stamps stay enforced, but flooding the
+  network with announces is cheaper for an attacker. Standard Reticulum
+  nodes with default settings reject our announces, and nodes initialised by
+  an older Going Dark version reject up-to-date ones (re-run `init`; `run`
+  warns about this).
+* **Held unverified messages are bounded** (32 messages, 8 KB each, 30 s).
+  Under a flood of messages from unknown senders, genuine ones can be
+  evicted; the sender then retries.
 * **The A → B → C demo is a localhost simulation.** Three OS processes on one
   computer exchange data over TCP on `127.0.0.1`. The simulation exercises
   the real Reticulum and LXMF libraries, real cryptographic identities, real

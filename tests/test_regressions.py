@@ -89,9 +89,11 @@ def make_transport(label, node, *, ack_timeout=60.0):
     t._pending_lock = threading.Lock()
     t._scheduler = DeadlineScheduler()
     t.outbox = []  # (peer_hash, content, title, on_failed)
+    t.proofs = []  # on_proof callbacks, in send order
 
-    def _send_lxmf(peer_hash, content, title, *, on_failed=None):
+    def _send_lxmf(peer_hash, content, title, *, on_failed=None, on_proof=None):
         t.outbox.append((peer_hash, content, title, on_failed))
+        t.proofs.append(on_proof)
 
     t._send_lxmf = _send_lxmf
     return t

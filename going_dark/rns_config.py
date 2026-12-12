@@ -15,12 +15,31 @@ Choices, all deliberate:
   what lets B carry a report after A has gone offline.
 * Only explicit TCP interfaces. ``AutoInterface`` (IPv6 multicast discovery)
   is left out because it is unreliable on phone hotspots and iOS.
+* An explicit ``[stamps]`` section. Reticulum 1.6+ attaches a proof-of-work
+  "stamp" to every announce and holds a destination's first announce back
+  until that stamp has been computed. The upstream default target (25) costs
+  about 2**25 hashes on one core: on average ~150 s on an Apple Silicon
+  laptop, randomly anywhere from seconds to many minutes, and far longer on a
+  phone. Until it finishes the node cannot be discovered at all, which was
+  the main cause of the intermittent A -> B -> C failures. Going Dark nodes
+  use a cheaper, still-enforced stamp (``ANNOUNCE_STAMP_VALUE``) and accept
+  announces whose stamp is at least ``ANNOUNCE_STAMP_COST``. Stamp checking
+  stays enabled and announce signatures are verified exactly as before.
+  Older Reticulum versions ignore this section.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+
+
+# Announce proof-of-work, in Reticulum stamp-value units (~2**value hashes).
+# 16 is ~65k hashes: well under a second on a laptop, seconds on a phone or
+# Raspberry Pi. The accepted cost sits one step lower so that quantisation of
+# the generated value never makes a fresh announce fail its own check.
+ANNOUNCE_STAMP_VALUE = 16
+ANNOUNCE_STAMP_COST = 15
 
 
 @dataclass(frozen=True)
@@ -59,6 +78,12 @@ def render_config(cfg: NodeNetConfig) -> str:
         "",
         "[logging]",
         f"  loglevel = {int(cfg.loglevel)}",
+        "",
+        "[stamps]",
+        "  # See going_dark/rns_config.py: cheap but enforced announce proof-of-work,",
+        "  # so a node is discoverable seconds after start instead of minutes.",
+        f"  destination_value = {ANNOUNCE_STAMP_VALUE}",
+        f"  destination_cost = {ANNOUNCE_STAMP_COST}",
         "",
         "[interfaces]",
     ]

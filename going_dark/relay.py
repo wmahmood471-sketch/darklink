@@ -157,6 +157,11 @@ class RelayNode:
         """Send every pending report to every known peer. Returns sends started."""
         if self.transport is None:
             return 0
+        ready = getattr(self.transport, "ready", None)
+        if callable(ready) and not ready():
+            # Our identity is not announced yet, so peers would drop what we
+            # send. Nothing is marked failed; the run loop flushes again in 1 s.
+            return 0
         started = 0
         with self._flush_lock:
             for peer_hash, peer_label, _ in self.store.list_peers():

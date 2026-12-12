@@ -15,29 +15,54 @@ offline map, a network view and a QR code fallback.
 | Item | Status |
 |---|---|
 | Report model, validation, SQLite storage, relay rules | Unit tests written (`tests/test_report.py`, `test_storage.py`, `test_relay.py`, `test_cli.py`, `test_rns_config.py`) |
-| A → B → C over real Reticulum + LXMF | **Localhost simulation only, currently failing intermittently** (see below): three processes on one computer over TCP `127.0.0.1` (`tests/test_lxmf_simulation.py`, `python -m going_dark.simulation`) |
-| Device-to-device (separate phones/laptops, hotspot, LoRa) | **Not verified.** No physical device testing has been done |
+| A → B → C over real Reticulum + LXMF | **Localhost simulation only.** 42 of 42 runs passed after the reliability fixes (below): three processes on one computer over TCP `127.0.0.1` (`tests/test_lxmf_simulation.py`, `python -m going_dark.simulation`) |
+| Device-to-device (separate phones/laptops, hotspot, LoRa) | **Not verified.** No physical device testing has been done. Test plan: [docs/PHYSICAL_TESTING.md](docs/PHYSICAL_TESTING.md) |
 | Android / iOS / Windows | **Not tested** |
 | Phase 2 web UI + JSON API | Integration tests against a real local HTTP server (`tests/test_web.py`); layout and flows checked in headless Chrome at phone/tablet/desktop sizes. Safari not checked automatically |
-| QR encoder | Decoded by an independent reader in `tests/test_qr.py` (reader checked against `segno`). **Phone-camera scanning not verified** |
+| QR encoder | Decoded by an independent reader in `tests/test_qr.py` (reader checked against `segno` when installed). **Phone-camera scanning not verified** |
 
-**Test runs, 2026-12-12** (macOS, Python 3.15.2, rns 1.6.2, lxmf 1.3.2,
-pytest 9.2.0, fresh virtualenv):
+### Communication reliability (2026-12-12)
 
-* Without Reticulum (`GOING_DARK_SKIP_RNS=1`): 246 passed, 12 skipped.
-* Full suite: 247 passed, 11 skipped. The 11 skips are optional
-  cross-checks against `segno`, which was not installed.
-* `test_lxmf_simulation.py` (real Reticulum/LXMF, localhost) run 3 times in a
-  row: **2 passed, 1 failed** (timed out after ~93 s). The networking test is
-  **flaky**, and a single green run does not prove anything.
+The A → B → C simulation used to fail intermittently (1 of 8 runs passed under
+parallel load; passing runs took 50–110 s). Per-node logs (which had been
+empty: node output was block-buffered and lost on SIGTERM, now fixed) showed
+four causes, all fixed:
 
-Earlier failures of the same test (also seen on the Phase 1 commit, so the
-problem predates Phase 2) had two forms. Once, node B dropped A's report with
-`LXMF signature not validated`: the message arrived before B had processed
-A's announce, and the retry, which waits for the 60 s ACK timeout, did not
-get through before the test's 90 s timeout. Once, A → B worked but C never
-received the report. The root cause has **not** been fixed. See
-[docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+1. **Announce proof-of-work.** Reticulum 1.6 holds a node's first announce
+   until a proof-of-work "stamp" (default cost 25, ~150 s on average on one
+   core, random) is computed, so a node could stay undiscoverable for minutes.
+   Going Dark configs now set a cheap but still enforced stamp (`[stamps]`
+   in `rns_config.py`).
+2. **Identity before data.** A report could reach a peer before that peer had
+   the sender's identity, so it was rightly dropped ("signature not
+   validated"). Nodes now announce back to new peers before offering reports,
+   hold reports until their own announce has gone out, and a receiver that
+   gets a message from an unknown sender requests the sender's path and
+   re-verifies the held signed message with LXMF's own check once the key
+   arrives. Nothing unverified is ever accepted or acknowledged.
+3. **ACK retry timing.** A sender waited the full 60 s ACK timeout even when
+   LXMF had proved delivery in milliseconds. After a delivery proof, a
+   missing ACK now triggers a retry after 15 s.
+4. **Reconnection.** A link that (re)connected after a node's last announce
+   got nothing until the next periodic announce (30 s by default). Nodes now
+   announce on any interface as soon as it comes up. Measured: report
+   delivered 2.5 s after the hub came back, instead of 62.5 s.
+
+**Test runs after the fixes, 2026-12-12** (macOS on Apple Silicon, Python
+3.15.2, rns 1.6.2, lxmf 1.3.2, pytest 9.2.0, fresh virtualenv):
+
+* Full suite: 264 passed, 11 skipped (optional `segno` cross-checks; `segno`
+  not installed).
+* `tests/test_lxmf_simulation.py` run 10 times in a row: **10 passed**
+  (13.7–14.8 s each).
+* Simulation driver, 30 more runs (20 with 4 simulations in parallel, 10
+  sequential): **30 passed**, 12.7–14.8 s each. In 7 runs a report arrived
+  before its sender's announce; all 7 were held and then verified by LXMF.
+  No retries, no dropped messages.
+* Simulation at the default 30 s announce interval: 2 of 2 passed.
+
+All of this is **localhost only** (one computer). Radios, Wi-Fi, packet loss
+and device sleep are not exercised. See [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
 ## What Phase 1 contains
 
@@ -86,16 +111,19 @@ docs/LIMITATIONS.md  Technical limitations and open risks
    persistent identity and one LXMF delivery destination, announced with the
    node label as display name.
 2. When a node hears an `lxmf.delivery` announce it records the sender as a
-   peer and immediately offers it every stored, unexpired report the peer does
-   not have.
+   peer, announces back if that peer is new or not heard recently (so the
+   peer learns our identity first), and offers it every stored, unexpired
+   report the peer does not have.
 3. Reports are sent as LXMF `DIRECT` messages (over a Reticulum link). The
    LXMF delivery proof is *not* treated as delivery: the receiver sends back a
    signed application ACK only after the report is committed to its SQLite
    store (or was already stored), and only that ACK marks the report
-   `delivered` for that peer. An LXMF failure or no ACK within 60 s marks it
+   `delivered` for that peer. An LXMF failure, no ACK within 60 s, or no ACK
+   within 15 s of LXMF's delivery proof marks it
    `failed` and it is retried (up to 10 attempts, reset whenever the peer
-   announces again). Messages whose LXMF signature was not validated are
-   dropped and not acknowledged. All ACK deadlines are handled by one shared
+   announces again). Messages whose sender is still unknown are held briefly
+   and verified once the sender's identity arrives; messages that never
+   validate are dropped and not acknowledged. All ACK deadlines are handled by one shared
    scheduler thread per process (`scheduler.py`), not one timer per send.
 4. The receiver validates, drops duplicates (by `id`) and expired reports,
    appends its label to `hop_trail`, stores it, and becomes a relay for it.
@@ -194,13 +222,12 @@ python -m going_dark peers --node-dir nodes/c
 `report`, `list` and `peers` read or write the node's SQLite file directly,
 so they work whether or not that node is running.
 
-### Next step: two physical devices (not yet done)
+### Next step: physical devices (not yet done)
 
-For a first real test, use a phone hotspot with cellular data switched off.
-Initialise B with `--listen 0.0.0.0:42420` on one computer. Initialise A and C
-with `--connect <B's hotspot IP>:42420` on other devices, and allow the port
-through each device's firewall. Record any result as physical-device
-verification only after it has actually been observed.
+Step-by-step plan for three laptops on a Wi-Fi network with no internet,
+including firewall, client-isolation checks, test cases and a results
+template: [docs/PHYSICAL_TESTING.md](docs/PHYSICAL_TESTING.md). Record a
+result as physical-device verification only after it has been observed.
 
 ## Phase 2: offline web interface
 

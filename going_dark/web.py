@@ -70,7 +70,7 @@ CSP = (
 
 VERIFICATION = [
     {"item": "Report storage, validation and relay rules", "status": "unit-tested"},
-    {"item": "A -> B -> C relay over real Reticulum/LXMF", "status": "localhost simulation only; failing intermittently"},
+    {"item": "A -> B -> C relay over real Reticulum/LXMF", "status": "localhost simulation only; 42/42 runs passed after reliability fixes"},
     {"item": "Relay between separate physical devices", "status": "not verified"},
     {"item": "QR codes scanned by phone cameras", "status": "not verified"},
     {"item": "Android / iOS / Windows", "status": "not tested"},

@@ -27,6 +27,21 @@ def test_render_server_and_clients():
     assert "AutoInterface" not in text
 
 
+def test_announce_stamps_are_cheap_but_enforced():
+    """Reticulum 1.6 holds the first announce until its proof-of-work stamp
+    exists; the upstream default (25) took minutes and made nodes
+    undiscoverable. Nodes must emit a stamp at least as strong as they require."""
+    from going_dark.rns_config import ANNOUNCE_STAMP_COST, ANNOUNCE_STAMP_VALUE
+
+    text = render_config(NodeNetConfig(listen=Endpoint("127.0.0.1", 4242)))
+    assert "[stamps]" in text
+    assert f"destination_value = {ANNOUNCE_STAMP_VALUE}" in text
+    assert f"destination_cost = {ANNOUNCE_STAMP_COST}" in text
+    assert ANNOUNCE_STAMP_COST <= ANNOUNCE_STAMP_VALUE <= 20
+    assert ANNOUNCE_STAMP_COST > 0  # still enforced, never switched off
+    assert "enforce_stamps" not in text
+
+
 def test_transport_flag():
     text = render_config(NodeNetConfig(listen=Endpoint("0.0.0.0", 1), enable_transport=True))
     assert "enable_transport = Yes" in text
