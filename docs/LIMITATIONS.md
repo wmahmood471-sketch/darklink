@@ -1,14 +1,27 @@
-# Phase 1 — Technical limitations and open risks
+# Technical limitations and open risks (Phases 1–2)
 
 Recorded 2026-12-12. Update this file as items are verified or resolved.
 
 ## 1. Verification status (read first)
 
-* **Nothing in Phase 1 has been executed yet.** The code and tests were
-  written in a session where installing packages and running Python were not
-  permitted. Expect at least minor fixes on first run. Until
-  `python -m pytest` passes on a real machine, treat every component as
-  *unverified*.
+* **Test results (2026-12-12, macOS, Python 3.15.2, rns 1.6.2, lxmf 1.3.2).**
+  All unit and web integration tests pass (246 passed with Reticulum tests
+  skipped; 11 optional `segno` cross-checks skipped because `segno` was not
+  installed). The real Reticulum/LXMF A → B → C localhost simulation
+  **fails intermittently**:
+  * Latest check, 3 consecutive runs: **2 passed, 1 failed** (timed out
+    after ~93 s; failing step not captured).
+  * Earlier runs timed out once at "B stores the report" (B logged
+    `LXMF signature not validated` for A's message: it arrived before B had
+    processed A's announce) and once at "C stores the report".
+  * The Phase 1 commit fails the same way, so this predates Phase 2.
+
+  Likely contributors (not yet confirmed): a message sent before the
+  receiver has processed the sender's announce is dropped, and the retry
+  only happens after the 60 s ACK timeout, which leaves little margin inside
+  the test's 90 s budget. B's restart on the same TCP port may also fail to
+  bind. The root cause has **not** been fixed. Until the test passes
+  reliably, treat multi-hop relaying as *unverified* even on localhost.
 * **The A → B → C demo is a localhost simulation.** Three OS processes on one
   computer exchange data over TCP on `127.0.0.1`. The simulation exercises
   the real Reticulum and LXMF libraries, real cryptographic identities, real
@@ -118,8 +131,39 @@ Recorded 2026-12-12. Update this file as items are verified or resolved.
   Wi-Fi network or hotspot, or external LoRa hardware (RNode), there is no
   cross-platform radio link between iPhone, Android and laptops.
 
-## 5. Out of scope for Phase 1
+## 5. Phase 2 web interface
 
-Frontend/UI, offline maps and navigation, QR code fallback, propagation
-nodes, LoRa/RNode interfaces, mobile packaging, end-to-end report signing,
+* **No authentication.** The UI binds to `127.0.0.1` by default. With
+  `--host 0.0.0.0`, anyone on the network can read every report and create
+  new ones. POSTs require `Content-Type: application/json` and a same-origin
+  `Origin` header, which blocks drive-by form posts from other sites but not
+  a client on the network. Plain HTTP only: no TLS.
+* **No real basemap is bundled.** Without an operator-supplied image the map
+  is a coordinate grid. There is no routing or navigation, and pins are
+  sender-supplied, unverified positions.
+* **QR scanning is browser-dependent and not verified on phones.** Generated
+  symbols are verified by an independent decoder in the tests (see
+  `tests/test_qr.py`), but scanning a printed or on-screen code with a phone
+  camera has not been tested. Safari on macOS cannot scan in-page; paste the
+  text instead. Large reports produce dense codes (up to version ~33), which
+  may be hard to scan from a small screen.
+* **Hotspot clients lose browser features that need a secure context.** A
+  phone opening another node's UI at `http://<LAN-IP>:8080` is on plain
+  HTTP, not localhost. Browsers then block geolocation ("Use this device's
+  location" fails) and camera access ("Scan with camera" is hidden). Those
+  users must type or map-pick coordinates, and scan QR codes with the
+  phone's own camera app and paste the text. Not yet checked on real phones.
+* **Offline app shell** (service worker) only works on `localhost`/HTTPS.
+  The last report list is cached in the browser's `localStorage` and is shown
+  with a "Cached copy" warning when the node is unreachable.
+* **Relay status is a heartbeat file**, so a frozen-but-alive process is
+  shown as stopped after 15 s, and a node directory copied with a fresh
+  `runtime.json` would look running for up to 15 s.
+* **Browser coverage.** Layout and flows were checked in headless Chrome at
+  phone (390 px), tablet (820 px) and desktop (1366 px) sizes. Safari and
+  real phones have not been checked automatically yet.
+
+## 6. Out of scope so far
+
+Navigation/routing, propagation nodes, LoRa/RNode interfaces, mobile packaging, end-to-end report signing,
 and multi-device field testing.

@@ -1,0 +1,13 @@
+{
+  "name": "Going Dark",
+  "short_name": "Going Dark",
+  "description": "Offline emergency reports relayed between nearby devices. Reports are unverified; delivery is not guaranteed.",
+  "start_url": "/#/home",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    { "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

@@ -303,6 +303,25 @@ class ReportStore:
             ).fetchone()
         return row["status"] if row else None
 
+    def list_deliveries(self, now: float | None = None) -> list[dict]:
+        """Read-only view of delivery rows for unexpired reports (for the UI).
+
+        Each row: report_id, peer_hash, peer_label (None if unknown), status,
+        attempts, updated_at. ``delivered`` means the peer sent a signed
+        application ACK after committing the report; nothing else does.
+        """
+        now_i = int(time.time() if now is None else now)
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT d.report_id, d.peer_hash, p.label AS peer_label, d.status,"
+                " d.attempts, d.updated_at"
+                " FROM deliveries d JOIN reports r ON r.id = d.report_id"
+                " LEFT JOIN peers p ON p.peer_hash = d.peer_hash"
+                " WHERE r.expires_at > ? ORDER BY d.updated_at DESC",
+                (now_i,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def reset_inflight(self) -> int:
         """Call at startup: sends interrupted by a crash/restart become retryable."""
         with self._tx():

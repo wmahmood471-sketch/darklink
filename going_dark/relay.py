@@ -63,6 +63,7 @@ class RelayNode:
         clock: Callable[[], float] = time.time,
         max_attempts: int = 10,
         on_report: Callable[[Report], None] | None = None,
+        reset_inflight: bool = True,
     ):
         self.label = validate_label(label)
         self.store = store
@@ -71,7 +72,11 @@ class RelayNode:
         self.max_attempts = max_attempts
         self.on_report = on_report
         self._flush_lock = threading.Lock()
-        self.store.reset_inflight()
+        # The relay process resets interrupted sends at startup. Processes that
+        # only share the database (e.g. the web UI) must pass False so they do
+        # not disturb a running node's in-flight deliveries.
+        if reset_inflight:
+            self.store.reset_inflight()
 
     # ------------------------------------------------------------------ #
     def create_report(

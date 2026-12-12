@@ -6,8 +6,9 @@
     python -m going_dark report --node-dir DIR --category help --text "..."
     python -m going_dark list   --node-dir DIR [--json]
     python -m going_dark peers  --node-dir DIR
+    python -m going_dark serve  --node-dir DIR [--host 127.0.0.1] [--port 8080]
 
-``report``/``list``/``peers`` only touch the node's SQLite database, so they
+``report``/``list``/``peers``/``serve`` only touch the node's SQLite database, so they
 work whether or not the node is running; a running node forwards new reports
 on its next flush (about once per second).
 """
@@ -17,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 import time
 from pathlib import Path
@@ -27,6 +29,8 @@ from .storage import ReportStore
 
 DB_NAME = "reports.sqlite3"
 NODE_FILE = "node.json"
+RUNTIME_FILE = "runtime.json"
+HEARTBEAT_INTERVAL = 5.0
 
 DISCLAIMER = (
     "Reports are unverified community information. Delivery is NOT guaranteed. "
@@ -36,6 +40,26 @@ DISCLAIMER = (
 
 def db_path(node_dir: Path) -> Path:
     return Path(node_dir) / DB_NAME
+
+
+def write_runtime(node_dir: Path, info: dict) -> None:
+    """Atomically write the relay process heartbeat file (``runtime.json``).
+
+    The web UI uses it to tell whether the relay process is actually running.
+    It says nothing about whether any peer is reachable.
+    """
+    path = Path(node_dir) / RUNTIME_FILE
+    tmp = path.with_name(f".{RUNTIME_FILE}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(info), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_runtime(node_dir: Path) -> dict | None:
+    try:
+        data = json.loads((Path(node_dir) / RUNTIME_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def load_label(node_dir: Path) -> str:
@@ -137,8 +161,22 @@ def cmd_run(args) -> int:  # pragma: no cover — needs RNS; exercised by the in
     transport.announce()
     next_announce = time.monotonic() + args.announce_interval
     next_purge = time.monotonic()
+    next_heartbeat = time.monotonic()
+    runtime = {
+        "pid": os.getpid(),
+        "label": label,
+        "lxmf_address": transport.address,
+        "announce_interval": args.announce_interval,
+        "started_at": int(time.time()),
+    }
     while True:
         now = time.monotonic()
+        if now >= next_heartbeat:
+            try:
+                write_runtime(node_dir, {**runtime, "heartbeat_at": time.time()})
+            except OSError:
+                logging.getLogger(__name__).exception("could not write heartbeat file")
+            next_heartbeat = now + HEARTBEAT_INTERVAL
         if now >= next_purge:
             node.purge_expired()
             next_purge = now + 60
@@ -187,7 +225,37 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("peers", help="list peers this node has heard")
     s.add_argument("--node-dir", required=True)
     s.set_defaults(func=cmd_peers)
+
+    s = sub.add_parser("serve", help="serve the offline web interface for this node")
+    s.add_argument("--node-dir", required=True)
+    s.add_argument("--host", default="127.0.0.1",
+                   help="address to listen on (default 127.0.0.1; use 0.0.0.0 to share on a hotspot)")
+    s.add_argument("--port", type=int, default=8080)
+    s.set_defaults(func=cmd_serve)
     return p
+
+
+def cmd_serve(args) -> int:  # pragma: no cover — blocking server loop; covered via web.make_server
+    from .web import make_server
+
+    node_dir = Path(args.node_dir)
+    load_label(node_dir)  # fail early on an uninitialised node
+    server = make_server(node_dir, args.host, args.port)
+    host, port = server.server_address[:2]
+    print(f"Going Dark web interface: http://{host}:{port}/", flush=True)
+    print(DISCLAIMER, flush=True)
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print("WARNING: listening beyond this computer. Anyone on the same network can read and "
+              "create reports; there is no login.", flush=True)
+    print("Run `python -m going_dark run` separately to relay reports to peers.", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        server.app.close()
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0e14">
+  <title>Going Dark</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <a class="brand" href="#/home" aria-label="Going Dark home">
+      <img src="/static/icon.svg" alt="" width="28" height="28">
+      <span class="brand-name">Going Dark</span>
+    </a>
+    <div class="topbar-status" id="link-status" role="status" aria-live="polite">
+      <span class="dot dot-unknown" aria-hidden="true"></span>
+      <span class="link-text">Checking node…</span>
+    </div>
+  </header>
+
+  <nav class="nav" aria-label="Main">
+    <a class="nav-item" href="#/home" data-route="home">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span>Home</span>
+    </a>
+    <a class="nav-item" href="#/feed" data-route="feed">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg>
+      <span>Reports</span>
+    </a>
+    <a class="nav-item nav-item-primary" href="#/new" data-route="new">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/></svg>
+      <span>New</span>
+    </a>
+    <a class="nav-item" href="#/map" data-route="map">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3 3 5.5v15.5l6-2.5 6 2.5 6-2.5V3l-6 2.5zm0 2.2 6 2.5v11.1l-6-2.5z"/></svg>
+      <span>Map</span>
+    </a>
+    <a class="nav-item" href="#/network" data-route="network">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 1 1 5.83V11h5a2 2 0 0 1 2 2v2.17a3 3 0 1 1-2 0V13h-5v2.17a3 3 0 1 1-2 0V13H6v2.17a3 3 0 1 1-2 0V13a2 2 0 0 1 2-2h5V8.83A3 3 0 0 1 12 3z"/></svg>
+      <span>Network</span>
+    </a>
+    <a class="nav-item" href="#/qr" data-route="qr">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zm8-2h3v3h-3zm5 0h3v3h-3zm-5 5h3v3h-3zm5 0h3v3h-3z"/></svg>
+      <span>QR</span>
+    </a>
+  </nav>
+
+  <main id="main" tabindex="-1">
+    <noscript>
+      <div class="card"><p>Going Dark needs JavaScript enabled in this browser. Reports can still be
+      listed from the terminal with <code>python -m going_dark list</code>.</p></div>
+    </noscript>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

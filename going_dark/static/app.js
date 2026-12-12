@@ -1,0 +1,997 @@
+// Going Dark — offline web UI for one node. No external dependencies.
+// Everything shown about connectivity comes from /api/status, which reads the
+// node's real local state. Nothing here invents peers, links or deliveries.
+'use strict';
+
+(() => {
+  // ------------------------------------------------------------------ //
+  // Small helpers
+  // ------------------------------------------------------------------ //
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const main = $('#main');
+  const CATS = ['help', 'hazard', 'resource'];
+  const CAT_LABEL = { help: 'Help needed', hazard: 'Hazard', resource: 'Resource' };
+  const CACHE_KEY = 'going-dark:last-reports';
+  const DRAFT_KEY = 'going-dark:draft';
+  const STATUS_POLL_MS = 5000;
+
+  const ICON = {
+    help: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 1 21h22zm-1 7h2v6h-2zm0 8h2v2h-2z"/></svg>',
+    hazard: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.4 1.2 4.5 3 5.7V17h8v-2.3c1.8-1.2 3-3.3 3-5.7a7 7 0 0 0-7-7zM9 19h6v2H9z"/></svg>',
+    resource: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2s-6 7-6 12a6 6 0 0 0 12 0c0-5-6-12-6-12z"/></svg>',
+    empty: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg>',
+    plus: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/></svg>',
+    minus: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11h16v2H4z"/></svg>',
+    target: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 2h2v3.07A7 7 0 0 1 18.93 11H22v2h-3.07A7 7 0 0 1 13 18.93V22h-2v-3.07A7 7 0 0 1 5.07 13H2v-2h3.07A7 7 0 0 1 11 5.07zm1 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg>',
+  };
+
+  // Tagged template that HTML-escapes every interpolated value unless it was
+  // wrapped with raw(). All report text is untrusted community input.
+  const RAW = Symbol('raw');
+  const raw = (s) => ({ [RAW]: String(s) });
+  const esc = (v) => String(v).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const part = (v) => {
+    if (v === null || v === undefined || v === false) return '';
+    if (Array.isArray(v)) return v.map(part).join('');
+    if (typeof v === 'object' && RAW in v) return v[RAW];
+    return esc(v);
+  };
+  const html = (strings, ...vals) => raw(strings.reduce((acc, s, i) => acc + s + (i < vals.length ? part(vals[i]) : ''), ''));
+  const render = (el, tpl) => { el.innerHTML = tpl[RAW]; };
+
+  function toast(msg, ms = 3500) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => { t.hidden = true; }, ms);
+  }
+
+  function ago(sec, nowSec) {
+    const d = Math.round(nowSec - sec);
+    if (d < 0) return 'just now';
+    if (d < 60) return `${d} s ago`;
+    if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+    if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
+    return `${Math.floor(d / 86400)} d ago`;
+  }
+  function inFuture(sec, nowSec) {
+    const d = Math.round(sec - nowSec);
+    if (d <= 0) return 'now';
+    if (d < 3600) return `in ${Math.max(1, Math.floor(d / 60))} min`;
+    if (d < 86400) return `in ${Math.floor(d / 3600)} h`;
+    return `in ${Math.floor(d / 86400)} d`;
+  }
+  const absTime = (sec) => new Date(sec * 1000).toLocaleString();
+  const fmtCoord = (lat, lon) => `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  const shortHash = (h) => (h && h.length > 12 ? `${h.slice(0, 6)}…${h.slice(-4)}` : h || '');
+
+  // ------------------------------------------------------------------ //
+  // API
+  // ------------------------------------------------------------------ //
+  class HttpError extends Error {
+    constructor(status, message, data) { super(message); this.status = status; this.data = data; }
+  }
+
+  async function api(path, opts = {}) {
+    const init = { headers: { Accept: 'application/json' }, cache: 'no-store' };
+    if (opts.body !== undefined) {
+      init.method = 'POST';
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(opts.body);
+    }
+    const resp = await fetch(path, init);
+    let data = null;
+    try { data = await resp.json(); } catch (_) { /* non-JSON */ }
+    if (!resp.ok && !(opts.okStatuses || []).includes(resp.status)) {
+      throw new HttpError(resp.status, (data && (data.error || data.reason)) || `HTTP ${resp.status}`, data);
+    }
+    return { status: resp.status, data };
+  }
+
+  const state = {
+    status: null,         // last /api/status payload
+    reachable: null,      // could we reach the node's web server?
+    reports: null,        // last /api/reports payload
+    reportsFromCache: false,
+    filter: 'all',
+  };
+
+  async function loadStatus() {
+    try {
+      state.status = (await api('/api/status')).data;
+      state.reachable = true;
+    } catch (_) {
+      state.reachable = false;
+    }
+    renderTopbar();
+    return state.status;
+  }
+
+  async function loadReports() {
+    try {
+      state.reports = (await api('/api/reports')).data;
+      state.reportsFromCache = false;
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ saved_at: Date.now(), data: state.reports }));
+      } catch (_) { /* storage full or disabled */ }
+    } catch (_) {
+      state.reachable = false;
+      renderTopbar();
+      let cached = null;
+      try { cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); } catch (_) { cached = null; }
+      state.reports = cached ? cached.data : null;
+      state.reportsFromCache = cached ? cached.saved_at : false;
+    }
+    return state.reports;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Connectivity indicator (top bar)
+  // ------------------------------------------------------------------ //
+  function linkState() {
+    if (state.reachable === null) return { cls: 'dot-unknown', text: 'Checking node…' };
+    if (!state.reachable || !state.status) {
+      return { cls: 'dot-bad', text: 'Node web server unreachable' };
+    }
+    const s = state.status;
+    if (s.relay_process.state !== 'running') {
+      return { cls: 'dot-warn', text: 'Relay stopped · reports stay on this device' };
+    }
+    const n = s.peers.heard_recently;
+    if (n === 0) return { cls: 'dot-warn', text: 'Relay running · no peers heard recently' };
+    return { cls: 'dot-ok', text: `Relay running · ${n} peer${n === 1 ? '' : 's'} heard recently` };
+  }
+
+  function renderTopbar() {
+    const ls = linkState();
+    render($('#link-status'), html`<span class="dot ${ls.cls}" aria-hidden="true"></span><span class="link-text">${ls.text}</span>`);
+  }
+
+  // ------------------------------------------------------------------ //
+  // Shared fragments
+  // ------------------------------------------------------------------ //
+  const disclaimer = () => html`<div class="notice" role="note"><strong>Unverified.</strong>
+    <span>${(state.status && state.status.disclaimer) || 'Reports are unverified community information. Delivery is NOT guaranteed.'}</span></div>`;
+
+  function cachedNotice() {
+    if (!state.reportsFromCache) return '';
+    return html`<div class="notice notice-bad" role="alert"><strong>Cached copy.</strong>
+      <span>The node could not be reached. Showing the list this browser saved ${ago(state.reportsFromCache / 1000, Date.now() / 1000)}.
+      It may be out of date and some reports may have expired.</span></div>`;
+  }
+
+  function deliverySummary(r) {
+    const d = r.deliveries || [];
+    const acked = d.filter((x) => x.status === 'delivered').length;
+    const inflight = d.filter((x) => x.status === 'inflight').length;
+    const failed = d.filter((x) => x.status === 'failed').length;
+    if (acked) return html`<span class="badge badge-ok" title="Peers that sent a signed ACK after storing it">ACKed by ${acked}</span>`;
+    if (inflight) return html`<span class="badge badge-warn">Sending</span>`;
+    if (failed) return html`<span class="badge badge-bad">Retrying</span>`;
+    if (r.created_here) return html`<span class="badge badge-muted">Not yet delivered</span>`;
+    return '';
+  }
+
+  function reportCard(r, now) {
+    return html`<a class="report cat-${r.category}" href="#/report/${r.id}">
+      <div class="report-top">
+        <span class="badge badge-${r.category}">${CAT_LABEL[r.category]}</span>
+        <span class="badge badge-unverified">Unverified</span>
+        ${r.created_here ? html`<span class="badge badge-muted">Created here</span>` : html`<span class="badge badge-muted">Relayed · ${r.relay_hops} hop${r.relay_hops === 1 ? '' : 's'}</span>`}
+        ${deliverySummary(r)}
+      </div>
+      <p class="report-text">${r.text}</p>
+      <div class="report-meta">
+        <span>From ${r.origin}</span>
+        <span title="${absTime(r.created_at)}">${ago(r.created_at, now)}</span>
+        <span>Expires ${inFuture(r.expires_at, now)}</span>
+        ${r.lat !== null && r.lat !== undefined ? html`<span>📍 ${fmtCoord(r.lat, r.lon)}</span>` : html`<span>No location</span>`}
+      </div>
+    </a>`;
+  }
+
+  function hopTrail(trail, here) {
+    return html`<div class="hops" aria-label="Relay path">${trail.map((h, i) => html`${i ? html`<span class="hop-arrow" aria-hidden="true">→</span>` : ''}<span class="hop ${h === here ? 'hop-here' : ''}">${h}</span>`)}</div>`;
+  }
+
+  const empty = (msg, extra = '') => html`<div class="card empty">${raw(ICON.empty)}<p>${msg}</p>${extra}</div>`;
+
+  // ------------------------------------------------------------------ //
+  // Views
+  // ------------------------------------------------------------------ //
+  async function viewHome() {
+    await Promise.all([loadStatus(), loadReports()]);
+    const s = state.status;
+    const rep = state.reports;
+    const now = rep ? rep.server_time : Date.now() / 1000;
+    const ls = linkState();
+    const recent = rep ? rep.reports.slice(0, 4) : [];
+    render(main, html`
+      <div class="page-head"><div><h1>${s ? `Node ${s.node.label}` : 'Going Dark'}</h1>
+        <p class="muted">Offline emergency reports relayed between nearby devices.</p></div></div>
+      ${disclaimer()}
+      ${cachedNotice()}
+      <section class="card" aria-labelledby="h-send">
+        <h2 id="h-send">Send a report</h2>
+        <div class="quick-actions">
+          <a class="btn btn-help" href="#/new?category=help">${raw(ICON.help)}Need help</a>
+          <a class="btn btn-hazard" href="#/new?category=hazard">${raw(ICON.hazard)}Hazard</a>
+          <a class="btn btn-resource" href="#/new?category=resource">${raw(ICON.resource)}Resource</a>
+        </div>
+      </section>
+      <section class="grid grid-4" aria-label="Node status">
+        <div class="card stat"><span class="stat-label">Relay process</span>
+          <span class="stat-value"><span class="dot big-dot ${ls.cls}" aria-hidden="true"></span>${s ? (s.relay_process.state === 'running' ? 'Running' : 'Stopped') : 'Unknown'}</span>
+          <span class="stat-note">${s && s.relay_process.heartbeat_age_s !== null ? `Heartbeat ${Math.round(s.relay_process.heartbeat_age_s)} s ago` : 'No heartbeat seen'}</span></div>
+        <div class="card stat"><span class="stat-label">Peers heard</span>
+          <span class="stat-value">${s ? s.peers.heard_recently : '–'}</span>
+          <span class="stat-note">${s ? `in the last ${Math.round(s.peers.recent_window_s / 60)} min · ${s.peers.heard_total} ever` : '—'}</span></div>
+        <div class="card stat"><span class="stat-label">Active reports</span>
+          <span class="stat-value">${s ? s.reports.active : (rep ? rep.reports.length : '–')}</span>
+          <span class="stat-note">${s ? CATS.map((c) => `${s.reports.by_category[c]} ${c}`).join(' · ') : '—'}</span></div>
+        <div class="card stat"><span class="stat-label">Peer ACKs</span>
+          <span class="stat-value">${s ? s.deliveries.acknowledged : '–'}</span>
+          <span class="stat-note">${s ? `${s.deliveries.in_flight} sending · ${s.deliveries.failed_retrying} retrying` : '—'}</span></div>
+      </section>
+      ${s && s.relay_process.state !== 'running' ? html`<div class="notice notice-info" role="note"><strong>Relay stopped.</strong>
+        <span>New reports are saved on this device and sent once the relay runs:
+        <code>python -m going_dark run --node-dir …</code></span></div>` : ''}
+      <section class="card" aria-labelledby="h-recent">
+        <div class="card-head"><h2 id="h-recent">Latest reports</h2><a class="btn btn-sm btn-ghost" href="#/feed">View all</a></div>
+        ${recent.length ? html`<div class="report-list">${recent.map((r) => reportCard(r, now))}</div>`
+          : html`<p class="muted">${rep ? 'No active reports yet.' : 'Reports could not be loaded.'}</p>`}
+      </section>`);
+  }
+
+  async function viewFeed() {
+    await loadReports();
+    const rep = state.reports;
+    if (!rep) {
+      render(main, html`<div class="page-head"><h1>Reports</h1></div>${empty('The node could not be reached and no cached copy is saved in this browser.')}`);
+      return;
+    }
+    const now = state.reportsFromCache ? Date.now() / 1000 : rep.server_time;
+    const counts = { all: rep.reports.length };
+    CATS.forEach((c) => { counts[c] = rep.reports.filter((r) => r.category === c).length; });
+    const list = rep.reports.filter((r) => state.filter === 'all' || r.category === state.filter);
+    render(main, html`
+      <div class="page-head"><div><h1>Reports</h1><p class="muted">Sorted by urgency (help first), then newest.</p></div>
+        <a class="btn btn-help" href="#/new">${raw(ICON.plus)}New report</a></div>
+      ${disclaimer()}
+      ${cachedNotice()}
+      <div class="chips" role="group" aria-label="Filter by category">
+        ${['all', ...CATS].map((c) => html`<button type="button" class="chip" data-filter="${c}" aria-pressed="${state.filter === c}">${c === 'all' ? 'All' : CAT_LABEL[c]}<span class="count">${counts[c]}</span></button>`)}
+      </div>
+      ${list.length ? html`<div class="report-list two-col">${list.map((r) => reportCard(r, now))}</div>`
+        : empty(rep.reports.length ? 'No reports in this category.' : 'No active reports on this node.', html`<a class="btn btn-primary" href="#/new">Create the first report</a>`)}`);
+    $$('[data-filter]').forEach((b) => b.addEventListener('click', () => { state.filter = b.dataset.filter; viewFeed(); }));
+  }
+
+  // ---------------- New report ----------------
+  function loadDraft() {
+    try { return JSON.parse(sessionStorage.getItem(DRAFT_KEY) || '{}'); } catch (_) { return {}; }
+  }
+  function saveDraft(d) { try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch (_) { /* ignore */ } }
+
+  async function viewNew(params) {
+    if (!state.status) await loadStatus();
+    const limits = (state.status && state.status.limits) || { max_text_chars: 280 };
+    const draft = { category: 'help', text: '', lat: '', lon: '', ttl: 86400, ...loadDraft() };
+    if (params.get('category') && CATS.includes(params.get('category'))) draft.category = params.get('category');
+    const ttls = [[3600, '1 hour'], [6 * 3600, '6 hours'], [86400, '24 hours'], [3 * 86400, '3 days'], [7 * 86400, '7 days']];
+    render(main, html`
+      <div class="page-head"><div><h1>New report</h1><p class="muted">Saved on this node first, then offered to every peer the relay hears.</p></div></div>
+      ${disclaimer()}
+      <form class="card" id="report-form" novalidate>
+        <fieldset class="form-row">
+          <legend class="label">What kind of report?</legend>
+          <div class="segmented">
+            ${CATS.map((c) => html`<input type="radio" name="category" id="cat-${c}" value="${c}" ${raw(draft.category === c ? 'checked' : '')}>
+              <label for="cat-${c}">${raw(ICON[c])}${CAT_LABEL[c]}</label>`)}
+          </div>
+        </fieldset>
+        <div class="form-row">
+          <label for="text">Message</label>
+          <textarea id="text" name="text" maxlength="${limits.max_text_chars + 50}" required
+            aria-describedby="text-hint text-count text-error" placeholder="What is happening, how many people, what is needed?">${draft.text}</textarea>
+          <div class="counter" id="text-count" aria-live="polite"></div>
+          <p class="hint" id="text-hint">Keep it short and specific. Do not include anything you would not want strangers to read.</p>
+          <p class="field-error" id="text-error" hidden></p>
+        </div>
+        <div class="form-row">
+          <span class="label" id="loc-label">Location (optional)</span>
+          <div class="inline" role="group" aria-labelledby="loc-label">
+            <div><label class="visually-hidden" for="lat">Latitude</label>
+              <input type="text" inputmode="decimal" id="lat" name="lat" placeholder="Latitude e.g. 51.50070" value="${draft.lat}" autocomplete="off"></div>
+            <div><label class="visually-hidden" for="lon">Longitude</label>
+              <input type="text" inputmode="decimal" id="lon" name="lon" placeholder="Longitude e.g. -0.12460" value="${draft.lon}" autocomplete="off"></div>
+          </div>
+          <div class="inline">
+            <button type="button" class="btn btn-sm" id="use-gps">${raw(ICON.target)}Use this device's location</button>
+            <button type="button" class="btn btn-sm" id="pick-map">Pick on offline map</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="clear-loc">Clear</button>
+          </div>
+          <p class="hint" id="loc-hint">Device location works without internet only if this device has GPS. Coordinates are shared with every node that receives the report.</p>
+          <p class="field-error" id="loc-error" hidden></p>
+        </div>
+        <div class="form-row">
+          <label for="ttl">Keep relaying for</label>
+          <select id="ttl" name="ttl">${ttls.map(([v, l]) => html`<option value="${v}" ${raw(Number(draft.ttl) === v ? 'selected' : '')}>${l}</option>`)}</select>
+          <p class="hint">After this the report expires and every node deletes it.</p>
+        </div>
+        <p class="field-error" id="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-help btn-block" id="submit">Save and relay report</button>
+      </form>`);
+
+    const form = $('#report-form');
+    const text = $('#text');
+    const count = $('#text-count');
+    const max = limits.max_text_chars;
+    const collect = () => ({
+      category: (form.querySelector('input[name="category"]:checked') || {}).value || 'help',
+      text: text.value, lat: $('#lat').value.trim(), lon: $('#lon').value.trim(), ttl: Number($('#ttl').value),
+    });
+    const updateCount = () => {
+      const n = Array.from(text.value.trim()).length;
+      count.textContent = `${n} / ${max}`;
+      count.classList.toggle('over', n > max);
+    };
+    updateCount();
+    form.addEventListener('input', () => { updateCount(); saveDraft(collect()); });
+    form.addEventListener('change', () => saveDraft(collect()));
+
+    const locErr = $('#loc-error');
+    const showLocErr = (msg) => { locErr.textContent = msg; locErr.hidden = !msg; };
+    $('#clear-loc').addEventListener('click', () => { $('#lat').value = ''; $('#lon').value = ''; showLocErr(''); saveDraft(collect()); });
+    $('#pick-map').addEventListener('click', () => { saveDraft(collect()); location.hash = '#/map?pick=1'; });
+    $('#use-gps').addEventListener('click', () => {
+      if (!('geolocation' in navigator)) { showLocErr('This browser does not offer device location.'); return; }
+      const btn = $('#use-gps');
+      btn.disabled = true;
+      navigator.geolocation.getCurrentPosition((pos) => {
+        btn.disabled = false;
+        $('#lat').value = pos.coords.latitude.toFixed(5);
+        $('#lon').value = pos.coords.longitude.toFixed(5);
+        showLocErr(pos.coords.accuracy > 1000 ? `Low accuracy (±${Math.round(pos.coords.accuracy)} m). Check before sending.` : '');
+        saveDraft(collect());
+      }, (err) => {
+        btn.disabled = false;
+        showLocErr(err.code === 1 ? 'Location permission was denied. Enter coordinates or pick on the map.'
+          : 'Location unavailable on this device right now. Enter coordinates or pick on the map.');
+      }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+    });
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const d = collect();
+      const fErr = $('#form-error');
+      const tErr = $('#text-error');
+      fErr.hidden = true; tErr.hidden = true; showLocErr('');
+      text.removeAttribute('aria-invalid');
+      const n = Array.from(d.text.trim()).length;
+      if (!n || n > max) {
+        tErr.textContent = n ? `Message is ${n} characters; the limit is ${max}.` : 'Write a short message.';
+        tErr.hidden = false; text.setAttribute('aria-invalid', 'true'); text.focus();
+        return;
+      }
+      const body = { category: d.category, text: d.text, ttl_seconds: d.ttl };
+      if (d.lat || d.lon) {
+        const lat = Number(d.lat); const lon = Number(d.lon);
+        if (!d.lat || !d.lon || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+          showLocErr('Enter both latitude (−90 to 90) and longitude (−180 to 180), or clear the location.');
+          return;
+        }
+        body.lat = lat; body.lon = lon;
+      }
+      const btn = $('#submit');
+      btn.disabled = true; btn.textContent = 'Saving…';
+      try {
+        const { data } = await api('/api/reports', { body });
+        sessionStorage.removeItem(DRAFT_KEY);
+        toast('Report saved on this node. It is sent when the relay hears a peer.');
+        location.hash = `#/report/${data.id}`;
+      } catch (e) {
+        fErr.textContent = e instanceof HttpError ? `Not saved: ${e.message}`
+          : 'Not saved: the node could not be reached. Your text is kept in this tab; try again.';
+        fErr.hidden = false;
+        btn.disabled = false; btn.textContent = 'Save and relay report';
+      }
+    });
+  }
+
+  // ---------------- Report detail ----------------
+  async function viewReport(id) {
+    if (!state.status) loadStatus();
+    let r;
+    try {
+      r = (await api(`/api/reports/${encodeURIComponent(id)}`)).data;
+    } catch (e) {
+      const cached = state.reports && state.reports.reports.find((x) => x.id === id);
+      if (!cached) {
+        render(main, empty(e instanceof HttpError ? e.message : 'The node could not be reached.', html`<a class="btn" href="#/feed">Back to reports</a>`));
+        return;
+      }
+      r = cached;
+    }
+    const now = Date.now() / 1000;
+    const label = state.status ? state.status.node.label : null;
+    const statusBadge = { delivered: 'badge-ok', inflight: 'badge-warn', failed: 'badge-bad', received: 'badge-muted' };
+    const statusText = { delivered: 'ACK received', inflight: 'Sending', failed: 'Failed, will retry', received: 'Received from this peer' };
+    render(main, html`
+      <div class="page-head"><div><a href="#/feed" class="small">← Reports</a><h1>${CAT_LABEL[r.category]}</h1></div></div>
+      ${disclaimer()}
+      <div class="grid grid-2">
+        <section class="card cat-${r.category}" aria-labelledby="h-msg">
+          <div class="report-top"><span class="badge badge-${r.category}">${CAT_LABEL[r.category]}</span>
+            <span class="badge badge-unverified">Unverified</span>${deliverySummary(r)}</div>
+          <h2 id="h-msg" class="visually-hidden">Message</h2>
+          <p class="report-text">${r.text}</p>
+          <dl class="kv">
+            <dt>Origin node</dt><dd>${r.origin}${r.created_here ? ' (this node)' : ''}</dd>
+            <dt>Created</dt><dd>${absTime(r.created_at)} (${ago(r.created_at, now)})</dd>
+            <dt>Expires</dt><dd>${absTime(r.expires_at)} (${inFuture(r.expires_at, now)})</dd>
+            <dt>Location</dt><dd>${r.lat !== null && r.lat !== undefined ? html`${fmtCoord(r.lat, r.lon)} · <a href="#/map?focus=${r.id}">Show on map</a>` : 'Not given'}</dd>
+            <dt>Report ID</dt><dd class="mono">${r.id}</dd>
+          </dl>
+          <h3>Relay path</h3>
+          ${hopTrail(r.hop_trail, label)}
+          <p class="hint">Each node appends its label when it stores the report. Labels are self-chosen and not authenticated.</p>
+        </section>
+        <section class="card" aria-labelledby="h-qr">
+          <h2 id="h-qr">Share by QR code</h2>
+          <p class="muted small">For a device that cannot connect to the mesh: scan this, or paste the text below into its QR / Import page.</p>
+          <div class="qr-box"><img src="/api/reports/${r.id}/qr.svg" alt="QR code containing this report" width="360" height="360"></div>
+          <div class="payload" id="payload" tabindex="0" aria-label="Report payload text">Loading…</div>
+          <div class="inline">
+            <button type="button" class="btn btn-sm" id="copy-payload">Copy text</button>
+            <a class="btn btn-sm" href="/api/reports/${r.id}/qr.svg" download="going-dark-${r.id}.svg">Download QR</a>
+          </div>
+          <p class="hint">QR scanning with phone cameras has not been verified yet.</p>
+        </section>
+      </div>
+      <section class="card" aria-labelledby="h-del">
+        <h2 id="h-del">Delivery to peers</h2>
+        ${r.deliveries && r.deliveries.length ? html`<div class="table-wrap"><table>
+          <thead><tr><th scope="col">Peer</th><th scope="col">State</th><th scope="col">Attempts</th><th scope="col">Updated</th></tr></thead>
+          <tbody>${r.deliveries.map((d) => html`<tr><td>${d.peer_label || 'unknown'} <span class="muted mono tiny">${shortHash(d.peer_hash)}</span></td>
+            <td><span class="badge ${statusBadge[d.status] || 'badge-muted'}">${statusText[d.status] || d.status}</span></td>
+            <td>${d.attempts}</td><td>${ago(d.updated_at, now)}</td></tr>`)}</tbody></table></div>`
+          : html`<p class="muted">No peer has been offered this report yet. It is offered when the relay process hears a peer announce.</p>`}
+        <p class="hint">“ACK received” means that peer signed an acknowledgement after storing the report. It does not mean anyone has read it or acted on it.</p>
+      </section>`);
+    try {
+      const resp = await fetch(`/api/reports/${encodeURIComponent(r.id)}/payload`, { cache: 'no-store' });
+      $('#payload').textContent = resp.ok ? await resp.text() : 'Payload unavailable.';
+    } catch (_) {
+      const { deliveries, origin, created_here, relay_hops, verified, ...wire } = r; // eslint-disable-line no-unused-vars
+      $('#payload').textContent = JSON.stringify(wire);
+    }
+    $('#copy-payload').addEventListener('click', async () => {
+      const txt = $('#payload').textContent;
+      try { await navigator.clipboard.writeText(txt); toast('Report text copied.'); } catch (_) {
+        const sel = window.getSelection(); const rng = document.createRange();
+        rng.selectNodeContents($('#payload')); sel.removeAllRanges(); sel.addRange(rng);
+        toast('Selected. Press ⌘C / Ctrl+C to copy.');
+      }
+    });
+  }
+
+  // ---------------- Offline map ----------------
+  // Web-Mercator in "world units" (0..1). No tiles are fetched from the
+  // internet: the map is a coordinate grid plus an optional basemap image the
+  // operator placed in <node-dir>/map/.
+  const merc = {
+    x: (lon) => (lon + 180) / 360,
+    y: (lat) => {
+      const s = Math.sin(Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI / 180);
+      return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+    },
+    lon: (x) => x * 360 - 180,
+    lat: (y) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI,
+  };
+  const NS = 'http://www.w3.org/2000/svg';
+  const svgEl = (tag, attrs = {}, text) => {
+    const el = document.createElementNS(NS, tag);
+    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+    if (text !== undefined) el.textContent = text;
+    return el;
+  };
+
+  async function viewMap(params) {
+    const picking = params.get('pick') === '1';
+    const focusId = params.get('focus');
+    const [, mapCfgResp] = await Promise.all([loadReports(), api('/api/map').catch(() => null)]);
+    const cfg = mapCfgResp ? mapCfgResp.data : { basemap: null, problem: null };
+    const reports = (state.reports ? state.reports.reports : []).filter((r) => r.lat !== null && r.lat !== undefined);
+    const withoutLoc = state.reports ? state.reports.reports.length - reports.length : 0;
+    const now = state.reports ? state.reports.server_time : Date.now() / 1000;
+
+    render(main, html`
+      <div class="page-head"><div><h1>${picking ? 'Pick a location' : 'Offline map'}</h1>
+        <p class="muted">${picking ? 'Tap or click the map to set the report location.' : `${reports.length} report${reports.length === 1 ? '' : 's'} with a location${withoutLoc ? ` · ${withoutLoc} without` : ''}.`}</p></div>
+        ${picking ? html`<a class="btn" href="#/new">Cancel</a>` : ''}</div>
+      ${cachedNotice()}
+      ${cfg.basemap ? '' : html`<div class="notice notice-info" role="note"><strong>No basemap.</strong><span>
+        ${cfg.problem ? `Basemap not loaded: ${cfg.problem}. ` : ''}Showing a latitude/longitude grid only; no map data is downloaded.
+        To add an offline basemap, put an image and <code>basemap.json</code> (image, north, south, east, west) in <code>&lt;node-dir&gt;/map/</code>.</span></div>`}
+      <div class="map-wrap" id="map-wrap">
+        <svg class="map-svg ${picking ? 'picking' : ''}" id="map-svg" role="application" aria-label="Offline map. Drag to pan, scroll or use the buttons to zoom, Tab to move between report pins."></svg>
+        <div class="map-controls">
+          <button type="button" class="btn" id="zoom-in" aria-label="Zoom in">${raw(ICON.plus)}</button>
+          <button type="button" class="btn" id="zoom-out" aria-label="Zoom out">${raw(ICON.minus)}</button>
+          <button type="button" class="btn" id="zoom-fit" aria-label="Fit all reports">${raw(ICON.target)}</button>
+        </div>
+        <div class="map-legend" aria-hidden="true">${CATS.map((c) => html`<span><span class="legend-dot pin-${c}"></span>${CAT_LABEL[c]}</span>`)}</div>
+        ${cfg.basemap && cfg.basemap.attribution ? html`<div class="map-attrib">${cfg.basemap.attribution}</div>` : ''}
+      </div>
+      <p class="hint">Positions are as reported by the sender and are not verified. Do not rely on this map for route safety.</p>
+      <section class="card" id="map-detail" aria-live="polite" hidden></section>
+      <section class="card" aria-labelledby="h-maplist"><h2 id="h-maplist">Reports on the map</h2>
+        ${reports.length ? html`<div class="report-list two-col">${reports.map((r) => reportCard(r, now))}</div>` : html`<p class="muted">No active report has a location.</p>`}
+      </section>`);
+
+    const wrap = $('#map-wrap');
+    const svg = $('#map-svg');
+    const view = { cx: 0.5, cy: 0.5, scale: 512 }; // scale: pixels per world unit
+    let selected = focusId || null;
+    const size = () => ({ w: wrap.clientWidth, h: wrap.clientHeight });
+    const clampView = () => {
+      const { w, h } = size();
+      view.scale = Math.max(Math.min(w, h) * 0.9, Math.min(view.scale, 2 ** 26));
+      const halfW = w / 2 / view.scale; const halfH = h / 2 / view.scale;
+      view.cx = halfW >= 0.5 ? 0.5 : Math.max(halfW, Math.min(1 - halfW, view.cx));
+      view.cy = halfH >= 0.5 ? 0.5 : Math.max(halfH, Math.min(1 - halfH, view.cy));
+    };
+    const toScreen = (wx, wy) => {
+      const { w, h } = size();
+      return [(wx - view.cx) * view.scale + w / 2, (wy - view.cy) * view.scale + h / 2];
+    };
+    const toWorld = (sx, sy) => {
+      const { w, h } = size();
+      return [(sx - w / 2) / view.scale + view.cx, (sy - h / 2) / view.scale + view.cy];
+    };
+
+    function fit() {
+      const pts = reports.map((r) => [merc.x(r.lon), merc.y(r.lat)]);
+      if (cfg.basemap) {
+        const b = cfg.basemap;
+        pts.push([merc.x(b.west), merc.y(b.north)], [merc.x(b.east), merc.y(b.south)]);
+      }
+      const { w, h } = size();
+      if (!pts.length) { view.cx = 0.5; view.cy = 0.5; view.scale = Math.min(w, h); clampView(); return; }
+      const xs = pts.map((p) => p[0]); const ys = pts.map((p) => p[1]);
+      const minX = Math.min(...xs); const maxX = Math.max(...xs); const minY = Math.min(...ys); const maxY = Math.max(...ys);
+      view.cx = (minX + maxX) / 2; view.cy = (minY + maxY) / 2;
+      const span = Math.max(maxX - minX, maxY - minY, 0.00005); // at least ~2 km across
+      view.scale = Math.min(w, h) * 0.7 / span;
+      clampView();
+    }
+
+    function gridStep(degPerPx) {
+      const target = degPerPx * 110; // aim for ~110 px between lines
+      const steps = [0.0001, 0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 45];
+      return steps.find((s) => s >= target) || 45;
+    }
+
+    function draw() {
+      const { w, h } = size();
+      svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      svg.replaceChildren();
+      if (cfg.basemap) {
+        const b = cfg.basemap;
+        const [x0, y0] = toScreen(merc.x(b.west), merc.y(b.north));
+        const [x1, y1] = toScreen(merc.x(b.east), merc.y(b.south));
+        svg.appendChild(svgEl('image', { href: b.url, x: x0, y: y0, width: x1 - x0, height: y1 - y0, preserveAspectRatio: 'none', opacity: '0.9' }));
+      }
+      // Lat/lon grid
+      const g = svgEl('g', { class: 'map-grid' });
+      const [wl, wt] = toWorld(0, 0); const [wr, wb] = toWorld(w, h);
+      const lonL = Math.max(-180, merc.lon(wl)); const lonR = Math.min(180, merc.lon(wr));
+      const latT = Math.min(85, merc.lat(Math.max(0, wt))); const latB = Math.max(-85, merc.lat(Math.min(1, wb)));
+      const stepLon = gridStep((lonR - lonL) / w);
+      const stepLat = gridStep(Math.max(1e-9, (latT - latB)) / h);
+      const decimals = (s) => Math.max(0, -Math.floor(Math.log10(s)));
+      for (let lon = Math.ceil(lonL / stepLon) * stepLon; lon <= lonR; lon += stepLon) {
+        const [x] = toScreen(merc.x(lon), 0);
+        g.appendChild(svgEl('line', { x1: x, y1: 0, x2: x, y2: h }));
+        g.appendChild(svgEl('text', { x: x + 3, y: 12 }, `${lon.toFixed(decimals(stepLon))}°`));
+      }
+      for (let lat = Math.ceil(latB / stepLat) * stepLat; lat <= latT; lat += stepLat) {
+        const [, y] = toScreen(0, merc.y(lat));
+        g.appendChild(svgEl('line', { x1: 0, y1: y, x2: w, y2: y }));
+        g.appendChild(svgEl('text', { x: 3, y: y - 3 }, `${lat.toFixed(decimals(stepLat))}°`));
+      }
+      // World edge
+      const [ex0, ey0] = toScreen(0, 0); const [ex1, ey1] = toScreen(1, 1);
+      g.appendChild(svgEl('rect', { x: ex0, y: ey0, width: ex1 - ex0, height: ey1 - ey0, fill: 'none', stroke: '#2a3550' }));
+      svg.appendChild(g);
+      // Draft location while picking
+      const draft = loadDraft();
+      if (picking && draft.lat && draft.lon && Number.isFinite(Number(draft.lat))) {
+        const [x, y] = toScreen(merc.x(Number(draft.lon)), merc.y(Number(draft.lat)));
+        const pg = svgEl('g', { class: 'pin pin-me' });
+        pg.appendChild(svgEl('circle', { class: 'halo', cx: x, cy: y, r: 16 }));
+        pg.appendChild(svgEl('circle', { class: 'core', cx: x, cy: y, r: 7 }));
+        svg.appendChild(pg);
+      }
+      // Report pins (help drawn last so it is on top)
+      const order = { resource: 0, hazard: 1, help: 2 };
+      [...reports].sort((a, b) => order[a.category] - order[b.category]).forEach((r) => {
+        const [x, y] = toScreen(merc.x(r.lon), merc.y(r.lat));
+        if (x < -20 || y < -20 || x > w + 20 || y > h + 20) return;
+        const pg = svgEl('g', { class: `pin pin-${r.category}${selected === r.id ? ' selected' : ''}`, tabindex: '0', role: 'button',
+          'data-id': r.id, 'aria-label': `${CAT_LABEL[r.category]}: ${r.text.slice(0, 80)}` });
+        pg.appendChild(svgEl('circle', { class: 'halo', cx: x, cy: y, r: 15 }));
+        pg.appendChild(svgEl('circle', { class: 'core', cx: x, cy: y, r: 8 }));
+        svg.appendChild(pg);
+      });
+    }
+
+    function showDetail(id) {
+      selected = id;
+      const r = reports.find((x) => x.id === id);
+      const box = $('#map-detail');
+      if (!r) { box.hidden = true; draw(); return; }
+      box.hidden = false;
+      render(box, html`<div class="card-head"><h2>${CAT_LABEL[r.category]}</h2>
+        <button type="button" class="btn btn-sm btn-ghost" id="close-detail" aria-label="Close">✕</button></div>
+        ${reportCard(r, now)}`);
+      $('#close-detail').addEventListener('click', () => showDetail(null));
+      draw();
+    }
+
+    function zoomAt(factor, sx, sy) {
+      const [wx, wy] = toWorld(sx, sy);
+      view.scale *= factor;
+      clampView();
+      const [nx, ny] = toWorld(sx, sy);
+      view.cx += wx - nx; view.cy += wy - ny;
+      clampView();
+      draw();
+    }
+
+    // Pointer handling: drag to pan, pinch to zoom, tap to select / pick.
+    const pointers = new Map();
+    let moved = false; let pinchDist = 0;
+    svg.addEventListener('pointerdown', (e) => {
+      svg.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      moved = false;
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinchDist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      }
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      const prev = pointers.get(e.pointerId);
+      pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pointers.size === 1) {
+        const dx = e.clientX - prev[0]; const dy = e.clientY - prev[1];
+        if (Math.abs(dx) + Math.abs(dy) > 0) {
+          if (!moved && Math.hypot(dx, dy) < 3) return;
+          moved = true; svg.classList.add('dragging');
+          view.cx -= dx / view.scale; view.cy -= dy / view.scale; clampView(); draw();
+        }
+      } else if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        const rect = svg.getBoundingClientRect();
+        if (pinchDist > 0) zoomAt(dist / pinchDist, (a[0] + b[0]) / 2 - rect.left, (a[1] + b[1]) / 2 - rect.top);
+        pinchDist = dist; moved = true;
+      }
+    });
+    const endPointer = (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+      svg.classList.remove('dragging');
+      if (pointers.size > 0 || moved || e.type === 'pointercancel') return;
+      const pin = e.target.closest && e.target.closest('.pin[data-id]');
+      if (pin && !picking) { showDetail(pin.dataset.id); return; }
+      if (picking) {
+        const rect = svg.getBoundingClientRect();
+        const [wx, wy] = toWorld(e.clientX - rect.left, e.clientY - rect.top);
+        if (wx < 0 || wx > 1 || wy < 0 || wy > 1) return;
+        const d = loadDraft();
+        d.lat = merc.lat(wy).toFixed(5); d.lon = merc.lon(wx).toFixed(5);
+        saveDraft(d);
+        toast(`Location set to ${d.lat}, ${d.lon}`);
+        location.hash = '#/new';
+      } else if (selected) {
+        showDetail(null);
+      }
+    };
+    svg.addEventListener('pointerup', endPointer);
+    svg.addEventListener('pointercancel', endPointer);
+    svg.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      zoomAt(Math.exp(-e.deltaY * 0.002), e.clientX - rect.left, e.clientY - rect.top);
+    }, { passive: false });
+    svg.addEventListener('keydown', (e) => {
+      const pin = e.target.closest && e.target.closest('.pin[data-id]');
+      if (pin && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showDetail(pin.dataset.id); }
+    });
+    $('#zoom-in').addEventListener('click', () => { const { w, h } = size(); zoomAt(2, w / 2, h / 2); });
+    $('#zoom-out').addEventListener('click', () => { const { w, h } = size(); zoomAt(0.5, w / 2, h / 2); });
+    $('#zoom-fit').addEventListener('click', () => { fit(); draw(); });
+
+    fit();
+    const focus = reports.find((r) => r.id === focusId);
+    if (focus) {
+      view.cx = merc.x(focus.lon); view.cy = merc.y(focus.lat);
+      view.scale = Math.max(view.scale, 2 ** 18); clampView();
+      showDetail(focus.id);
+    } else {
+      draw();
+    }
+    const ro = new ResizeObserver(() => { clampView(); draw(); });
+    ro.observe(wrap);
+    cleanup.push(() => ro.disconnect());
+  }
+
+  // ---------------- Network ----------------
+  async function viewNetwork() {
+    await Promise.all([loadStatus(), loadReports()]);
+    const s = state.status;
+    if (!s) {
+      render(main, html`<div class="page-head"><h1>Network</h1></div>${empty('The node web server could not be reached, so no network state is available.')}`);
+      return;
+    }
+    const rp = s.relay_process;
+    const peers = s.peers.list;
+    // Per-peer delivery counts from real delivery rows.
+    const perPeer = {};
+    (state.reports ? state.reports.reports : []).forEach((r) => (r.deliveries || []).forEach((d) => {
+      const p = perPeer[d.peer_hash] || (perPeer[d.peer_hash] = { delivered: 0, inflight: 0, failed: 0, received: 0 });
+      if (d.status in p) p[d.status] += 1;
+    }));
+    const edgeClass = (p) => {
+      const c = perPeer[p.hash] || {};
+      if (c.inflight) return 'edge-inflight';
+      if (c.failed) return 'edge-failed';
+      if (c.delivered) return 'edge-delivered';
+      if (c.received) return 'edge-received';
+      return p.recent ? 'edge-recent' : '';
+    };
+
+    render(main, html`
+      <div class="page-head"><div><h1>Network</h1>
+        <p class="muted">What this node has actually seen. Configured interfaces are not proof of a working link.</p></div>
+        <button type="button" class="btn btn-sm" id="refresh">Refresh</button></div>
+      <div class="grid grid-2">
+        <section class="card" aria-labelledby="h-proc"><h2 id="h-proc">Relay process</h2>
+          <div class="status-hero"><span class="dot big-dot ${rp.state === 'running' ? 'dot-ok' : 'dot-warn'}" aria-hidden="true"></span>
+            <strong>${rp.state === 'running' ? 'Running' : 'Not running'}</strong></div>
+          <dl class="kv">
+            <dt>Node label</dt><dd>${s.node.label}</dd>
+            <dt>Heartbeat</dt><dd>${rp.heartbeat_age_s !== null ? `${Math.round(rp.heartbeat_age_s)} s ago` : 'never seen'}</dd>
+            <dt>Started</dt><dd>${rp.started_at ? absTime(rp.started_at) : '—'}</dd>
+            <dt>LXMF address</dt><dd class="mono">${rp.lxmf_address || '—'}</dd>
+            <dt>Announce every</dt><dd>${rp.announce_interval ? `${rp.announce_interval} s` : '—'}</dd>
+          </dl>
+          ${rp.state !== 'running' ? html`<p class="hint">Start it in another terminal: <code>python -m going_dark run --node-dir &lt;dir&gt;</code></p>` : ''}
+        </section>
+        <section class="card" aria-labelledby="h-if"><h2 id="h-if">Configured interfaces</h2>
+          ${s.interfaces.configured ? html`<dl class="kv">
+            <dt>Listening on</dt><dd class="mono">${s.interfaces.listen.length ? s.interfaces.listen.join(', ') : 'none'}</dd>
+            <dt>Connecting to</dt><dd class="mono">${s.interfaces.connect.length ? s.interfaces.connect.join(', ') : 'none'}</dd></dl>`
+            : html`<p class="muted">No Reticulum config found in the node directory.</p>`}
+          <p class="hint">Only explicit TCP interfaces are used. Physical device links (hotspot, LoRa) are not verified.</p>
+          <h3>Deliveries (active reports)</h3>
+          <dl class="kv"><dt>ACKed by a peer</dt><dd>${s.deliveries.acknowledged}</dd>
+            <dt>Sending</dt><dd>${s.deliveries.in_flight}</dd>
+            <dt>Failed, will retry</dt><dd>${s.deliveries.failed_retrying}</dd>
+            <dt>Received from a peer</dt><dd>${s.deliveries.received_from_peer}</dd></dl>
+        </section>
+      </div>
+      <section class="card" aria-labelledby="h-graph"><h2 id="h-graph">Peers heard</h2>
+        ${peers.length ? html`<svg class="graph" id="graph" role="img" aria-label="This node and the ${peers.length} peers it has heard"></svg>
+          <div class="graph-legend">
+            <span><span class="swatch" data-color="ok"></span>ACK received</span>
+            <span><span class="swatch" data-color="accent"></span>Heard recently / sending</span>
+            <span><span class="swatch" data-color="bad"></span>Failed, retrying</span>
+            <span><span class="swatch" data-color="muted"></span>Heard earlier</span></div>
+          <div class="table-wrap"><table><thead><tr><th scope="col">Peer</th><th scope="col">Last heard</th><th scope="col">ACKed</th><th scope="col">Retrying</th><th scope="col">Hash</th></tr></thead>
+            <tbody>${peers.map((p) => html`<tr><td><span class="dot ${p.recent ? 'dot-ok' : 'dot-unknown'}" aria-hidden="true"></span> ${p.label}</td>
+              <td>${ago(p.last_seen, s.server_time)}${p.recent ? '' : ' (stale)'}</td>
+              <td>${(perPeer[p.hash] || {}).delivered || 0}</td><td>${(perPeer[p.hash] || {}).failed || 0}</td>
+              <td class="mono tiny">${shortHash(p.hash)}</td></tr>`)}</tbody></table></div>`
+          : html`<p class="muted">No peer announce has been heard yet. Peers appear here when the relay process receives their LXMF announce.</p>`}
+      </section>
+      <section class="card" aria-labelledby="h-ver"><h2 id="h-ver">Verification status</h2>
+        <ul class="verify-list">${s.verification.map((v) => html`<li><span>${v.item}</span>
+          <span class="badge ${v.status === 'unit-tested' ? 'badge-ok' : v.status.includes('simulation') ? 'badge-sim' : 'badge-warn'}">${v.status}</span></li>`)}</ul>
+      </section>`);
+    $('#refresh').addEventListener('click', viewNetwork);
+    $$('.swatch[data-color]').forEach((el) => {
+      el.style.borderTopColor = { ok: 'var(--ok)', accent: 'var(--accent)', bad: 'var(--bad)', muted: '#34405a' }[el.dataset.color];
+    });
+    const graph = $('#graph');
+    if (!graph) return;
+    // Draw at the real container width so text stays legible on phones.
+    const W = Math.max(300, Math.min(680, graph.clientWidth || 640)); const H = peers.length > 6 ? 420 : 340;
+    const cx = W / 2; const cy = H / 2;
+    const RX = W / 2 - 48; const RY = H / 2 - 52;
+    graph.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const pos = peers.map((p, i) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / peers.length;
+      return [cx + RX * Math.cos(a), cy + RY * Math.sin(a)];
+    });
+    peers.forEach((p, i) => graph.appendChild(svgEl('line', { class: `edge ${edgeClass(p)}`, x1: cx, y1: cy, x2: pos[i][0], y2: pos[i][1] })));
+    peers.forEach((p, i) => {
+      const g = svgEl('g', { class: p.recent ? '' : 'node-stale' });
+      g.appendChild(svgEl('circle', { class: 'node-circle', cx: pos[i][0], cy: pos[i][1], r: 22 }));
+      g.appendChild(svgEl('text', { x: pos[i][0], y: pos[i][1] + 5 }, p.label.slice(0, 6)));
+      g.appendChild(svgEl('text', { class: 'sub', x: pos[i][0], y: pos[i][1] + 38 }, ago(p.last_seen, s.server_time)));
+      graph.appendChild(g);
+    });
+    graph.appendChild(svgEl('circle', { class: 'node-circle node-self', cx, cy, r: 28 }));
+    graph.appendChild(svgEl('text', { x: cx, y: cy + 5 }, s.node.label.slice(0, 6)));
+    graph.appendChild(svgEl('text', { class: 'sub', x: cx, y: cy + 46 }, 'this node'));
+  }
+
+  // ---------------- QR: share & import ----------------
+  async function viewQr() {
+    await loadReports();
+    const reports = state.reports ? state.reports.reports : [];
+    const hasDetector = 'BarcodeDetector' in window;
+    const canCamera = hasDetector && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
+    render(main, html`
+      <div class="page-head"><div><h1>QR / Import</h1>
+        <p class="muted">Move a report between devices with no network at all: show its QR code, or paste its text.</p></div></div>
+      ${disclaimer()}
+      <div class="grid grid-2">
+        <section class="card" aria-labelledby="h-import"><h2 id="h-import">Import a report</h2>
+          <form id="import-form" novalidate>
+            <div class="form-row"><label for="payload-in">Report text (JSON)</label>
+              <textarea id="payload-in" spellcheck="false" autocapitalize="off" placeholder='{"v":1,"id":"…","category":"help",…}'></textarea>
+              <p class="hint">Paste the text shown under a report's QR code, or the text a QR scanner app gave you.</p></div>
+            <div class="inline">
+              <button type="submit" class="btn btn-primary">Import report</button>
+              <label class="btn btn-sm" for="file-in">Open file…</label>
+              <input type="file" id="file-in" class="visually-hidden" accept=".json,.txt,application/json,text/plain${hasDetector ? ',image/*' : ''}">
+              ${canCamera ? html`<button type="button" class="btn btn-sm" id="scan-btn">Scan with camera</button>` : ''}
+            </div>
+            <p class="field-error" id="import-error" role="alert" hidden></p>
+          </form>
+          <video class="scanner" id="scanner" playsinline muted hidden></video>
+          <p class="hint">${hasDetector ? 'This browser can read QR codes from the camera or an image file.'
+            : 'This browser has no built-in QR reader (Safari on macOS usually does not). Use the phone camera or a scanner app, then paste the text here.'}
+            Imported reports are validated exactly like reports from a peer, then relayed.</p>
+        </section>
+        <section class="card" aria-labelledby="h-share"><h2 id="h-share">Share a report</h2>
+          ${reports.length ? html`<div class="form-row"><label for="share-sel">Report</label>
+            <select id="share-sel">${reports.map((r) => html`<option value="${r.id}">${CAT_LABEL[r.category]} · ${r.text.slice(0, 60)}</option>`)}</select></div>
+            <div class="qr-box"><img id="share-img" alt="QR code for the selected report" width="360" height="360"></div>
+            <p class="hint">Open the report for its full details and copyable text.</p>
+            <a class="btn btn-sm" id="share-open" href="#">Open report</a>`
+            : html`<p class="muted">No active reports to share.</p>`}
+        </section>
+      </div>`);
+
+    const sel = $('#share-sel');
+    const updateShare = () => {
+      if (!sel) return;
+      $('#share-img').src = `/api/reports/${sel.value}/qr.svg`;
+      $('#share-open').href = `#/report/${sel.value}`;
+    };
+    if (sel) { sel.addEventListener('change', updateShare); updateShare(); }
+
+    const err = $('#import-error');
+    const showErr = (m) => { err.textContent = m; err.hidden = !m; };
+    const submitPayload = async (payload) => {
+      showErr('');
+      if (!payload.trim()) { showErr('Paste the report text first.'); return; }
+      try {
+        const { status, data } = await api('/api/import', { body: { payload }, okStatuses: [422] });
+        if (status === 422) {
+          showErr(data.status === 'conflict' ? 'Rejected: a different report with the same ID is already stored.'
+            : `Not imported (${data.status}): ${data.reason || 'invalid report'}`);
+          return;
+        }
+        toast(data.status === 'duplicate' ? 'This node already had that report.' : 'Report imported. It will be relayed to peers.');
+        if (data.report) location.hash = `#/report/${data.report.id}`;
+      } catch (e) {
+        showErr(e instanceof HttpError ? `Not imported: ${e.message}` : 'The node could not be reached.');
+      }
+    };
+    $('#import-form').addEventListener('submit', (e) => { e.preventDefault(); submitPayload($('#payload-in').value); });
+
+    const detect = async (source) => {
+      const det = new window.BarcodeDetector({ formats: ['qr_code'] });
+      const codes = await det.detect(source);
+      return codes.length ? codes[0].rawValue : null;
+    };
+    $('#file-in').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        if (f.type.startsWith('image/') && hasDetector) {
+          const text = await detect(await createImageBitmap(f));
+          if (!text) { showErr('No QR code found in that image.'); return; }
+          $('#payload-in').value = text;
+        } else {
+          if (f.size > 16 * 1024) { showErr('That file is too large to be a report.'); return; }
+          $('#payload-in').value = await f.text();
+        }
+        submitPayload($('#payload-in').value);
+      } catch (_) {
+        showErr('Could not read that file.');
+      }
+    });
+
+    const scanBtn = $('#scan-btn');
+    if (scanBtn) {
+      let stream = null; let timer = null;
+      const stop = () => {
+        clearInterval(timer); timer = null;
+        if (stream) stream.getTracks().forEach((t) => t.stop());
+        stream = null; $('#scanner').hidden = true; scanBtn.textContent = 'Scan with camera';
+      };
+      cleanup.push(stop);
+      scanBtn.addEventListener('click', async () => {
+        if (stream) { stop(); return; }
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        } catch (_) { showErr('Camera not available or permission denied.'); return; }
+        const video = $('#scanner');
+        video.srcObject = stream; video.hidden = false; await video.play();
+        scanBtn.textContent = 'Stop camera';
+        timer = setInterval(async () => {
+          try {
+            const text = await detect(video);
+            if (text) { stop(); $('#payload-in').value = text; submitPayload(text); }
+          } catch (_) { /* frame not ready */ }
+        }, 400);
+      });
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // Router
+  // ------------------------------------------------------------------ //
+  let cleanup = [];
+  const ROUTES = { home: viewHome, feed: viewFeed, new: viewNew, map: viewMap, network: viewNetwork, qr: viewQr };
+
+  async function route() {
+    cleanup.forEach((fn) => { try { fn(); } catch (_) { /* ignore */ } });
+    cleanup = [];
+    const hash = location.hash.replace(/^#\/?/, '') || 'home';
+    const [pathPart, query = ''] = hash.split('?');
+    const [name, arg] = pathPart.split('/');
+    const params = new URLSearchParams(query);
+    const navName = name === 'report' ? 'feed' : name;
+    $$('.nav-item').forEach((a) => {
+      if (a.dataset.route === navName) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    try {
+      if (name === 'report' && arg) await viewReport(arg);
+      else if (ROUTES[name]) await ROUTES[name](params);
+      else render(main, empty('Page not found.', html`<a class="btn" href="#/home">Home</a>`));
+    } catch (e) {
+      console.error(e); // eslint-disable-line no-console
+      render(main, empty('Something went wrong showing this page.', html`<a class="btn" href="#/home">Home</a>`));
+    }
+    const h1 = $('h1', main);
+    document.title = h1 ? `${h1.textContent} · Going Dark` : 'Going Dark';
+    if (route.navigated) main.focus({ preventScroll: true });
+    route.navigated = true;
+    window.scrollTo(0, 0);
+  }
+
+  window.addEventListener('hashchange', route);
+  window.addEventListener('online', loadStatus);
+  window.addEventListener('offline', loadStatus);
+  setInterval(() => { if (!document.hidden) loadStatus(); }, STATUS_POLL_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadStatus(); });
+
+  if ('serviceWorker' in navigator) {
+    // Works on http://localhost / 127.0.0.1 and https only; silently skipped elsewhere.
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  route();
+})();
