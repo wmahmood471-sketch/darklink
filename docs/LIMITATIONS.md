@@ -139,9 +139,23 @@ Recorded 2026-12-12. Update this file as items are verified or resolved.
   new ones. POSTs require `Content-Type: application/json` and a same-origin
   `Origin` header, which blocks drive-by form posts from other sites but not
   a client on the network. Plain HTTP only: no TLS.
-* **No real basemap is bundled.** Without an operator-supplied image the map
-  is a coordinate grid. There is no routing or navigation, and pins are
+* **The bundled map covers one area only**: the University of Manchester and
+  its surroundings (see `docs/MAP_DATA.md`). Elsewhere the map is a coordinate
+  grid, and routing returns "outside the offline map area". Pins are
   sender-supplied, unverified positions.
+* **Route guidance is unverified and limited.**
+  - It uses an OpenStreetMap snapshot (2026-12-12). Closures, locked gates,
+    building access, crowds, fire, flooding and debris are unknown unless
+    someone reports them.
+  - "Avoids reported hazards" only means "stays 75 m from the hazard
+    positions this node has". Hazards elsewhere, a wrong position, or a
+    hazard bigger than 75 m are not handled.
+  - Hazard reports are not verified. A false report can divert routes.
+  - There is no turn-by-turn guidance and no live position tracking. The
+    route is drawn once from the chosen start.
+  - Walking time assumes 1.3 m/s on the flat; there is no accessibility or
+    step-free routing.
+  - Routes go only to help and resource reports.
 * **QR scanning is browser-dependent and not verified on phones.** Generated
   symbols are verified by an independent decoder in the tests (see
   `tests/test_qr.py`), but scanning a printed or on-screen code with a phone
@@ -166,5 +180,5 @@ Recorded 2026-12-12. Update this file as items are verified or resolved.
 
 ## 6. Out of scope so far
 
-Navigation/routing, propagation nodes, LoRa/RNode interfaces, mobile packaging, end-to-end report signing,
+Turn-by-turn navigation, maps beyond the bundled Manchester area, propagation nodes, LoRa/RNode interfaces, mobile packaging, end-to-end report signing,
 and multi-device field testing.

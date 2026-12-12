@@ -433,7 +433,7 @@
             <dt>Origin node</dt><dd>${r.origin}${r.created_here ? ' (this node)' : ''}</dd>
             <dt>Created</dt><dd>${absTime(r.created_at)} (${ago(r.created_at, now)})</dd>
             <dt>Expires</dt><dd>${absTime(r.expires_at)} (${inFuture(r.expires_at, now)})</dd>
-            <dt>Location</dt><dd>${r.lat !== null && r.lat !== undefined ? html`${fmtCoord(r.lat, r.lon)} · <a href="#/map?focus=${r.id}">Show on map</a>` : 'Not given'}</dd>
+            <dt>Location</dt><dd>${r.lat !== null && r.lat !== undefined ? html`${fmtCoord(r.lat, r.lon)} · <a href="#/map?focus=${r.id}">Show on map</a>${r.category !== 'hazard' ? html` · <a href="#/map?route=${r.id}">Route here</a>` : ''}` : 'Not given'}</dd>
             <dt>Report ID</dt><dd class="mono">${r.id}</dd>
           </dl>
           <h3>Relay path</h3>
@@ -480,9 +480,10 @@
   }
 
   // ---------------- Offline map ----------------
-  // Web-Mercator in "world units" (0..1). No tiles are fetched from the
-  // internet: the map is a coordinate grid plus an optional basemap image the
-  // operator placed in <node-dir>/map/.
+  // Web-Mercator in "world units" (0..1). Nothing is fetched from the
+  // internet: the map is a coordinate grid, the bundled OpenStreetMap vector
+  // basemap (/static/map/uom-basemap.json, if present), and an optional image
+  // basemap the operator placed in <node-dir>/map/.
   const merc = {
     x: (lon) => (lon + 180) / 360,
     y: (lat) => {
@@ -499,34 +500,129 @@
     if (text !== undefined) el.textContent = text;
     return el;
   };
+  const metersPerWorld = (lat) => 40075016.686 * Math.cos((lat * Math.PI) / 180);
+
+  // Bundled vector basemap, decoded once into a few big SVG paths. Path
+  // coordinates are world units relative to the map origin, times VK.
+  const VK = 2 ** 30;
+  const LAYER_ORDER = ['green', 'water', 'waterway', 'buildings', 'rail', 'road_service', 'road_path', 'road_minor', 'road_major'];
+  const CLOSED = new Set(['green', 'water', 'buildings']);
+  let vmapPromise = null;
+  function loadVectorMap() {
+    if (!vmapPromise) {
+      vmapPromise = fetch('/static/map/uom-basemap.json', { cache: 'no-cache' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => (d ? decodeVectorMap(d) : null))
+        .catch(() => null);
+    }
+    return vmapPromise;
+  }
+  function decodeVectorMap(d) {
+    const S = d.scale;
+    const ox0 = Math.round(d.origin.lon * S); const oy0 = Math.round(d.origin.lat * S);
+    const ox = merc.x(d.origin.lon); const oy = merc.y(d.origin.lat);
+    const paths = {};
+    for (const layer of LAYER_ORDER) {
+      const geoms = d.layers[layer] || [];
+      const parts = [];
+      for (const g of geoms) {
+        let x = ox0; let y = oy0; let s = '';
+        for (let i = 0; i < g.length; i += 2) {
+          x += g[i]; y += g[i + 1];
+          const px = ((merc.x(x / S) - ox) * VK).toFixed(1);
+          const py = ((merc.y(y / S) - oy) * VK).toFixed(1);
+          s += (i ? 'L' : 'M') + px + ' ' + py;
+        }
+        parts.push(CLOSED.has(layer) ? `${s}Z` : s);
+      }
+      paths[layer] = parts.join('');
+    }
+    const labels = d.labels.map(([name, dy, dx, kind]) => ({
+      name, kind, wx: merc.x((ox0 + dx) / S), wy: merc.y((oy0 + dy) / S),
+    }));
+    return { meta: d, paths, labels, ox, oy };
+  }
+
+  // Distinct marker per category (shape + glyph, not colour alone).
+  function markerShape(category, x, y) {
+    const g = svgEl('g');
+    if (category === 'hazard') {
+      g.appendChild(svgEl('path', { class: 'core', d: `M${x} ${y - 12}L${x + 11} ${y + 7}H${x - 11}Z` }));
+      g.appendChild(svgEl('text', { class: 'glyph', x, y: y + 5 }, '!'));
+    } else if (category === 'resource') {
+      g.appendChild(svgEl('rect', { class: 'core', x: x - 9, y: y - 9, width: 18, height: 18, rx: 4 }));
+      g.appendChild(svgEl('text', { class: 'glyph', x, y: y + 5 }, '+'));
+    } else {
+      g.appendChild(svgEl('circle', { class: 'core', cx: x, cy: y, r: 10 }));
+      g.appendChild(svgEl('text', { class: 'glyph', x, y: y + 5 }, '!'));
+    }
+    return g;
+  }
+  const legendIcon = (c) => {
+    const shape = c === 'hazard' ? '<path d="M7 1 13 12H1Z"/>' : c === 'resource' ? '<rect x="1.5" y="1.5" width="11" height="11" rx="2.5"/>' : '<circle cx="7" cy="7" r="6"/>';
+    return raw(`<svg class="legend-icon pin-${c}" viewBox="0 0 14 14" aria-hidden="true">${shape}</svg>`);
+  };
 
   async function viewMap(params) {
     const picking = params.get('pick') === '1';
     const focusId = params.get('focus');
-    const [, mapCfgResp] = await Promise.all([loadReports(), api('/api/map').catch(() => null)]);
+    const routeId = params.get('route');
+    const fromParam = params.get('from');
+    let routeFrom = null;
+    if (fromParam) {
+      const [la, lo] = fromParam.split(',').map(Number);
+      if (Number.isFinite(la) && Number.isFinite(lo)) routeFrom = [la, lo];
+    }
+    const routePicking = Boolean(routeId) && !routeFrom;
+    const [, mapCfgResp, vmap] = await Promise.all([loadReports(), api('/api/map').catch(() => null), loadVectorMap()]);
     const cfg = mapCfgResp ? mapCfgResp.data : { basemap: null, problem: null };
     const reports = (state.reports ? state.reports.reports : []).filter((r) => r.lat !== null && r.lat !== undefined);
     const withoutLoc = state.reports ? state.reports.reports.length - reports.length : 0;
     const now = state.reports ? state.reports.server_time : Date.now() / 1000;
+    const target = routeId ? reports.find((r) => r.id === routeId) : null;
 
+    let plan = null; let planError = null;
+    if (routeId && routeFrom) {
+      try {
+        plan = (await api(`/api/route?from=${routeFrom[0].toFixed(6)},${routeFrom[1].toFixed(6)}&to=${encodeURIComponent(routeId)}`)).data;
+      } catch (e) {
+        planError = e instanceof HttpError ? e.message : 'The node could not be reached.';
+      }
+    }
+
+    const title = picking ? 'Pick a location' : routeId ? 'Route guidance' : 'Offline map';
+    const sub = picking ? 'Tap or click the map to set the report location.'
+      : routePicking ? 'Tap the map where you are starting from.'
+        : `${reports.length} report${reports.length === 1 ? '' : 's'} with a location${withoutLoc ? ` · ${withoutLoc} without` : ''}.`;
+    const attribution = [vmap ? vmap.meta.attribution : '', cfg.basemap && cfg.basemap.attribution ? cfg.basemap.attribution : '']
+      .filter(Boolean).join(' · ');
     render(main, html`
-      <div class="page-head"><div><h1>${picking ? 'Pick a location' : 'Offline map'}</h1>
-        <p class="muted">${picking ? 'Tap or click the map to set the report location.' : `${reports.length} report${reports.length === 1 ? '' : 's'} with a location${withoutLoc ? ` · ${withoutLoc} without` : ''}.`}</p></div>
-        ${picking ? html`<a class="btn" href="#/new">Cancel</a>` : ''}</div>
+      <div class="page-head"><div><h1>${title}</h1><p class="muted">${sub}</p></div>
+        ${picking ? html`<a class="btn" href="#/new">Cancel</a>` : ''}
+        ${routeId ? html`<a class="btn" href="#/map">Close route</a>` : ''}</div>
       ${cachedNotice()}
-      ${cfg.basemap ? '' : html`<div class="notice notice-info" role="note"><strong>No basemap.</strong><span>
+      ${routeId ? html`<div class="notice notice-bad" role="alert"><strong>Unverified route.</strong>
+        <span>Reports and route safety are not verified. The map does not know about closures, crowds, fire or
+        flooding unless someone reported them. Use your own judgement and follow emergency services.</span></div>` : ''}
+      ${routePicking ? html`<div class="card route-pick"><p>Route to <strong>${target ? target.text : 'the selected report'}</strong>.
+        Tap your starting point on the map, or:</p>
+        <div class="inline"><button type="button" class="btn btn-sm" id="route-gps">${raw(ICON.target)}Use this device's location</button></div>
+        <p class="field-error" id="route-gps-error" hidden></p></div>` : ''}
+      ${vmap || cfg.basemap ? '' : html`<div class="notice notice-info" role="note"><strong>No basemap.</strong><span>
         ${cfg.problem ? `Basemap not loaded: ${cfg.problem}. ` : ''}Showing a latitude/longitude grid only; no map data is downloaded.
         To add an offline basemap, put an image and <code>basemap.json</code> (image, north, south, east, west) in <code>&lt;node-dir&gt;/map/</code>.</span></div>`}
       <div class="map-wrap" id="map-wrap">
-        <svg class="map-svg ${picking ? 'picking' : ''}" id="map-svg" role="application" aria-label="Offline map. Drag to pan, scroll or use the buttons to zoom, Tab to move between report pins."></svg>
+        <svg class="map-svg ${picking || routePicking ? 'picking' : ''}" id="map-svg" role="application" aria-label="Offline map. Drag to pan, scroll or use the buttons to zoom, Tab to move between report markers."></svg>
         <div class="map-controls">
           <button type="button" class="btn" id="zoom-in" aria-label="Zoom in">${raw(ICON.plus)}</button>
           <button type="button" class="btn" id="zoom-out" aria-label="Zoom out">${raw(ICON.minus)}</button>
           <button type="button" class="btn" id="zoom-fit" aria-label="Fit all reports">${raw(ICON.target)}</button>
         </div>
-        <div class="map-legend" aria-hidden="true">${CATS.map((c) => html`<span><span class="legend-dot pin-${c}"></span>${CAT_LABEL[c]}</span>`)}</div>
-        ${cfg.basemap && cfg.basemap.attribution ? html`<div class="map-attrib">${cfg.basemap.attribution}</div>` : ''}
+        <div class="map-legend" aria-hidden="true">${CATS.map((c) => html`<span>${legendIcon(c)}${CAT_LABEL[c]}</span>`)}
+          ${plan ? html`<span><span class="legend-line route-shortest"></span>Shortest</span><span><span class="legend-line route-avoid"></span>Avoids hazards</span>` : ''}</div>
+        ${attribution ? html`<div class="map-attrib">${attribution}</div>` : ''}
       </div>
+      ${routeId && !routePicking ? routePanel(plan, planError, target) : ''}
       <p class="hint">Positions are as reported by the sender and are not verified. Do not rely on this map for route safety.</p>
       <section class="card" id="map-detail" aria-live="polite" hidden></section>
       <section class="card" aria-labelledby="h-maplist"><h2 id="h-maplist">Reports on the map</h2>
@@ -536,11 +632,11 @@
     const wrap = $('#map-wrap');
     const svg = $('#map-svg');
     const view = { cx: 0.5, cy: 0.5, scale: 512 }; // scale: pixels per world unit
-    let selected = focusId || null;
+    let selected = focusId || routeId || null;
     const size = () => ({ w: wrap.clientWidth, h: wrap.clientHeight });
     const clampView = () => {
       const { w, h } = size();
-      view.scale = Math.max(Math.min(w, h) * 0.9, Math.min(view.scale, 2 ** 26));
+      view.scale = Math.max(Math.min(w, h) * 0.9, Math.min(view.scale, 2 ** 28));
       const halfW = w / 2 / view.scale; const halfH = h / 2 / view.scale;
       view.cx = halfW >= 0.5 ? 0.5 : Math.max(halfW, Math.min(1 - halfW, view.cx));
       view.cy = halfH >= 0.5 ? 0.5 : Math.max(halfH, Math.min(1 - halfH, view.cy));
@@ -554,19 +650,58 @@
       return [(sx - w / 2) / view.scale + view.cx, (sy - h / 2) / view.scale + view.cy];
     };
 
-    function fit() {
-      const pts = reports.map((r) => [merc.x(r.lon), merc.y(r.lat)]);
-      if (cfg.basemap) {
-        const b = cfg.basemap;
-        pts.push([merc.x(b.west), merc.y(b.north)], [merc.x(b.east), merc.y(b.south)]);
+    // Persistent layers: built once, only their transform changes on pan/zoom.
+    let baseGroup = null;
+    if (vmap) {
+      baseGroup = svgEl('g', { class: 'vmap' });
+      for (const layer of LAYER_ORDER) {
+        if (vmap.paths[layer]) baseGroup.appendChild(svgEl('path', { class: `vm-${layer}`, d: vmap.paths[layer] }));
       }
+    }
+    let overlayGroup = null;
+    if (plan && vmap) {
+      overlayGroup = svgEl('g', { class: 'route-overlay' });
+      const toLocal = (lat, lon) => `${((merc.x(lon) - vmap.ox) * VK).toFixed(1)} ${((merc.y(lat) - vmap.oy) * VK).toFixed(1)}`;
+      const radiusLocal = (lat) => (plan.hazard_radius_m / metersPerWorld(lat)) * VK;
+      reports.filter((r) => r.category === 'hazard').forEach((r) => {
+        const [x, y] = toLocal(r.lat, r.lon).split(' ');
+        overlayGroup.appendChild(svgEl('circle', { class: 'hazard-zone', cx: x, cy: y, r: radiusLocal(r.lat).toFixed(1) }));
+      });
+      [...plan.routes].reverse().forEach((rt) => {
+        const d = rt.coords.map(([la, lo], i) => (i ? 'L' : 'M') + toLocal(la, lo)).join('');
+        overlayGroup.appendChild(svgEl('path', { class: 'route-casing', d }));
+        overlayGroup.appendChild(svgEl('path', { class: `route-line route-${rt.id === 'shortest' ? 'shortest' : 'avoid'}`, d }));
+      });
+    }
+    const setLocalTransform = (g) => {
+      const [tx, ty] = toScreen(vmap.ox, vmap.oy);
+      g.setAttribute('transform', `translate(${tx.toFixed(2)} ${ty.toFixed(2)}) scale(${(view.scale / VK).toExponential(6)})`);
+    };
+
+    function fit() {
       const { w, h } = size();
+      let pts = [];
+      if (plan) {
+        plan.routes.forEach((rt) => rt.coords.forEach(([la, lo]) => pts.push([merc.x(lo), merc.y(la)])));
+      } else {
+        pts = reports.map((r) => [merc.x(r.lon), merc.y(r.lat)]);
+        if (vmap) {
+          const b = vmap.meta.bounds;
+          const inside = reports.filter((r) => r.lat >= b.south && r.lat <= b.north && r.lon >= b.west && r.lon <= b.east);
+          pts = inside.length ? inside.map((r) => [merc.x(r.lon), merc.y(r.lat)])
+            : [[merc.x(b.west), merc.y(b.north)], [merc.x(b.east), merc.y(b.south)]];
+        }
+        if (cfg.basemap) {
+          const b = cfg.basemap;
+          pts.push([merc.x(b.west), merc.y(b.north)], [merc.x(b.east), merc.y(b.south)]);
+        }
+      }
       if (!pts.length) { view.cx = 0.5; view.cy = 0.5; view.scale = Math.min(w, h); clampView(); return; }
       const xs = pts.map((p) => p[0]); const ys = pts.map((p) => p[1]);
       const minX = Math.min(...xs); const maxX = Math.max(...xs); const minY = Math.min(...ys); const maxY = Math.max(...ys);
       view.cx = (minX + maxX) / 2; view.cy = (minY + maxY) / 2;
-      const span = Math.max(maxX - minX, maxY - minY, 0.00005); // at least ~2 km across
-      view.scale = Math.min(w, h) * 0.7 / span;
+      const span = Math.max(maxX - minX, maxY - minY, 0.00002); // at least ~500 m across
+      view.scale = Math.min(w, h) * (plan ? 0.8 : 0.7) / span;
       clampView();
     }
 
@@ -576,10 +711,31 @@
       return steps.find((s) => s >= target) || 45;
     }
 
+    function drawLabels() {
+      const g = svgEl('g', { class: 'vm-labels' });
+      const pxPerM = view.scale / metersPerWorld(vmap.meta.origin.lat);
+      if (pxPerM < 0.22) return g;
+      const { w, h } = size();
+      const boxes = [];
+      for (const l of vmap.labels) {
+        if (l.kind === 'buildings' && pxPerM < 0.6) continue;
+        const [x, y] = toScreen(l.wx, l.wy);
+        if (x < -50 || y < -20 || x > w + 50 || y > h + 20) continue;
+        const half = Math.min(l.name.length, 32) * 3.3;
+        const box = [x - half, y - 9, x + half, y + 5];
+        if (boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+        boxes.push(box);
+        g.appendChild(svgEl('text', { x, y, class: `vm-label vm-label-${l.kind}` }, l.name.length > 32 ? `${l.name.slice(0, 31)}…` : l.name));
+        if (boxes.length > 90) break;
+      }
+      return g;
+    }
+
     function draw() {
       const { w, h } = size();
       svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
       svg.replaceChildren();
+      if (baseGroup) { setLocalTransform(baseGroup); svg.appendChild(baseGroup); }
       if (cfg.basemap) {
         const b = cfg.basemap;
         const [x0, y0] = toScreen(merc.x(b.west), merc.y(b.north));
@@ -587,7 +743,7 @@
         svg.appendChild(svgEl('image', { href: b.url, x: x0, y: y0, width: x1 - x0, height: y1 - y0, preserveAspectRatio: 'none', opacity: '0.9' }));
       }
       // Lat/lon grid
-      const g = svgEl('g', { class: 'map-grid' });
+      const g = svgEl('g', { class: vmap ? 'map-grid map-grid-faint' : 'map-grid' });
       const [wl, wt] = toWorld(0, 0); const [wr, wb] = toWorld(w, h);
       const lonL = Math.max(-180, merc.lon(wl)); const lonR = Math.min(180, merc.lon(wr));
       const latT = Math.min(85, merc.lat(Math.max(0, wt))); const latB = Math.max(-85, merc.lat(Math.min(1, wb)));
@@ -608,6 +764,8 @@
       const [ex0, ey0] = toScreen(0, 0); const [ex1, ey1] = toScreen(1, 1);
       g.appendChild(svgEl('rect', { x: ex0, y: ey0, width: ex1 - ex0, height: ey1 - ey0, fill: 'none', stroke: '#2a3550' }));
       svg.appendChild(g);
+      if (overlayGroup) { setLocalTransform(overlayGroup); svg.appendChild(overlayGroup); }
+      if (vmap) svg.appendChild(drawLabels());
       // Draft location while picking
       const draft = loadDraft();
       if (picking && draft.lat && draft.lon && Number.isFinite(Number(draft.lat))) {
@@ -617,15 +775,23 @@
         pg.appendChild(svgEl('circle', { class: 'core', cx: x, cy: y, r: 7 }));
         svg.appendChild(pg);
       }
-      // Report pins (help drawn last so it is on top)
+      // Route start
+      if (routeFrom) {
+        const [x, y] = toScreen(merc.x(routeFrom[1]), merc.y(routeFrom[0]));
+        const pg = svgEl('g', { class: 'pin pin-me', 'aria-label': 'Route start' });
+        pg.appendChild(svgEl('circle', { class: 'halo', cx: x, cy: y, r: 16 }));
+        pg.appendChild(svgEl('circle', { class: 'core', cx: x, cy: y, r: 7 }));
+        svg.appendChild(pg);
+      }
+      // Report markers (help drawn last so it is on top)
       const order = { resource: 0, hazard: 1, help: 2 };
       [...reports].sort((a, b) => order[a.category] - order[b.category]).forEach((r) => {
         const [x, y] = toScreen(merc.x(r.lon), merc.y(r.lat));
         if (x < -20 || y < -20 || x > w + 20 || y > h + 20) return;
         const pg = svgEl('g', { class: `pin pin-${r.category}${selected === r.id ? ' selected' : ''}`, tabindex: '0', role: 'button',
           'data-id': r.id, 'aria-label': `${CAT_LABEL[r.category]}: ${r.text.slice(0, 80)}` });
-        pg.appendChild(svgEl('circle', { class: 'halo', cx: x, cy: y, r: 15 }));
-        pg.appendChild(svgEl('circle', { class: 'core', cx: x, cy: y, r: 8 }));
+        pg.appendChild(svgEl('circle', { class: 'halo', cx: x, cy: y, r: 17 }));
+        pg.appendChild(markerShape(r.category, x, y));
         svg.appendChild(pg);
       });
     }
@@ -636,9 +802,12 @@
       const box = $('#map-detail');
       if (!r) { box.hidden = true; draw(); return; }
       box.hidden = false;
+      const canRoute = vmap && r.category !== 'hazard';
       render(box, html`<div class="card-head"><h2>${CAT_LABEL[r.category]}</h2>
         <button type="button" class="btn btn-sm btn-ghost" id="close-detail" aria-label="Close">✕</button></div>
-        ${reportCard(r, now)}`);
+        ${reportCard(r, now)}
+        ${canRoute ? html`<div class="inline"><a class="btn btn-sm btn-primary" href="#/map?route=${r.id}">Route here</a>
+          <span class="hint">Offline walking route from a point you choose. Unverified.</span></div>` : ''}`);
       $('#close-detail').addEventListener('click', () => showDetail(null));
       draw();
     }
@@ -652,6 +821,10 @@
       clampView();
       draw();
     }
+
+    const setRouteStart = (lat, lon) => {
+      location.hash = `#/map?route=${encodeURIComponent(routeId)}&from=${lat.toFixed(5)},${lon.toFixed(5)}`;
+    };
 
     // Pointer handling: drag to pan, pinch to zoom, tap to select / pick.
     const pointers = new Map();
@@ -689,11 +862,16 @@
       pointers.delete(e.pointerId);
       svg.classList.remove('dragging');
       if (pointers.size > 0 || moved || e.type === 'pointercancel') return;
+      const rect = svg.getBoundingClientRect();
+      const [wx, wy] = toWorld(e.clientX - rect.left, e.clientY - rect.top);
+      if (routePicking) {
+        if (wx < 0 || wx > 1 || wy < 0 || wy > 1) return;
+        setRouteStart(merc.lat(wy), merc.lon(wx));
+        return;
+      }
       const pin = e.target.closest && e.target.closest('.pin[data-id]');
       if (pin && !picking) { showDetail(pin.dataset.id); return; }
       if (picking) {
-        const rect = svg.getBoundingClientRect();
-        const [wx, wy] = toWorld(e.clientX - rect.left, e.clientY - rect.top);
         if (wx < 0 || wx > 1 || wy < 0 || wy > 1) return;
         const d = loadDraft();
         d.lat = merc.lat(wy).toFixed(5); d.lon = merc.lon(wx).toFixed(5);
@@ -718,6 +896,18 @@
     $('#zoom-in').addEventListener('click', () => { const { w, h } = size(); zoomAt(2, w / 2, h / 2); });
     $('#zoom-out').addEventListener('click', () => { const { w, h } = size(); zoomAt(0.5, w / 2, h / 2); });
     $('#zoom-fit').addEventListener('click', () => { fit(); draw(); });
+    const gpsBtn = $('#route-gps');
+    if (gpsBtn) {
+      gpsBtn.addEventListener('click', () => {
+        const err = $('#route-gps-error');
+        const fail = (m) => { err.textContent = m; err.hidden = false; gpsBtn.disabled = false; };
+        if (!('geolocation' in navigator)) { fail('This browser does not offer device location here. Tap the map instead.'); return; }
+        gpsBtn.disabled = true;
+        navigator.geolocation.getCurrentPosition((pos) => setRouteStart(pos.coords.latitude, pos.coords.longitude),
+          (e) => fail(e.code === 1 ? 'Location permission was denied. Tap the map instead.' : 'Location unavailable. Tap the map instead.'),
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+      });
+    }
 
     fit();
     const focus = reports.find((r) => r.id === focusId);
@@ -731,6 +921,31 @@
     const ro = new ResizeObserver(() => { clampView(); draw(); });
     ro.observe(wrap);
     cleanup.push(() => ro.disconnect());
+  }
+
+  function routePanel(plan, error, target) {
+    if (error) {
+      return html`<section class="card" id="route-panel"><h2>Route</h2><p class="field-error">${error}</p>
+        <a class="btn btn-sm" href="#/map?route=${target ? target.id : ''}">Choose another start</a></section>`;
+    }
+    if (!plan) return '';
+    const dest = plan.destination;
+    return html`<section class="card" id="route-panel" aria-labelledby="h-route">
+      <div class="card-head"><h2 id="h-route">Route to ${CAT_LABEL[dest.category] || 'report'}</h2>
+        <a class="btn btn-sm btn-ghost" href="#/map?route=${dest.id}">Change start</a></div>
+      <p class="report-text">${dest.text}</p>
+      <div class="route-list">${plan.routes.map((rt) => html`<div class="route-item route-item-${rt.id === 'shortest' ? 'shortest' : 'avoid'}">
+        <div class="route-head"><span class="legend-line route-${rt.id === 'shortest' ? 'shortest' : 'avoid'}"></span>
+          <strong>${rt.label}</strong><span class="muted">${(rt.length_m / 1000).toFixed(2)} km · about ${rt.walk_minutes} min walk</span></div>
+        ${rt.near_hazards.length ? html`<p class="route-warn">Passes within ${plan.hazard_radius_m} m of ${rt.near_hazards.length} reported hazard${rt.near_hazards.length === 1 ? '' : 's'}:
+          ${rt.near_hazards.map((n) => html`<span class="route-hz">“${n.text.slice(0, 90)}” (${n.distance_m} m)</span>`)}</p>`
+          : html`<p class="route-ok">Stays at least ${plan.hazard_radius_m} m from all reported hazards.</p>`}
+        ${rt.note ? html`<p class="hint">${rt.note}</p>` : ''}</div>`)}</div>
+      ${plan.notes.map((n) => html`<p class="hint">${n}</p>`)}
+      <ul class="route-warnings">${plan.warnings.map((w) => html`<li>${w}</li>`)}</ul>
+      <p class="hint">Start snapped ${plan.start.snap_m} m and destination ${plan.destination.snap_m} m to the nearest mapped path.
+        Map data: ${plan.map.attribution}${plan.map.osm_timestamp ? `, ${plan.map.osm_timestamp.slice(0, 10)}` : ''}.</p>
+    </section>`;
   }
 
   // ---------------- Network ----------------

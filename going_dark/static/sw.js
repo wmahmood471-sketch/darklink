@@ -4,13 +4,15 @@
 // Browsers only run service workers on https:// or http://localhost.
 'use strict';
 
-const CACHE = 'going-dark-shell-v1';
+const CACHE = 'going-dark-shell-v2';
+// The shell includes the bundled OpenStreetMap basemap (ODbL), so the map works offline.
 const SHELL = [
   '/',
   '/static/app.css',
   '/static/app.js',
   '/static/icon.svg',
   '/static/manifest.webmanifest',
+  '/static/map/uom-basemap.json',
 ];
 
 self.addEventListener('install', (event) => {

@@ -22,7 +22,7 @@ test = ["pytest>=7"]
 packages = ["going_dark"]
 
 [tool.setuptools.package-data]
-going_dark = ["static/*"]
+going_dark = ["static/*", "static/map/*", "mapdata/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

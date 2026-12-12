@@ -31,12 +31,13 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
 from .node import DISCLAIMER, db_path, load_label, read_runtime
 from .qr import payload_svg
 from .relay import RelayNode
+from .routing import DEFAULT_HAZARD_RADIUS_M, Hazard, RouteError, load_graph, plan_routes
 from .report import (
     CATEGORIES, DEFAULT_TTL_SECONDS, MAX_ENCODED_BYTES, MAX_TEXT_CHARS, MAX_TTL_SECONDS,
     MIN_TTL_SECONDS, Report, ValidationError,
@@ -52,6 +53,8 @@ STATIC_FILES = {
     "app.js": "text/javascript; charset=utf-8",
     "icon.svg": "image/svg+xml",
     "manifest.webmanifest": "application/manifest+json",
+    # Bundled offline map (OpenStreetMap data, ODbL; see docs/MAP_DATA.md)
+    "map/uom-basemap.json": "application/json; charset=utf-8",
 }
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 
@@ -289,6 +292,45 @@ class WebApp:
                   "attribution": attribution if isinstance(attribution, str) else ""}
         return public, path, ""
 
+    # ------------------------------------------------------------------ #
+    # Offline route guidance
+    # ------------------------------------------------------------------ #
+    def route(self, query: str) -> dict:
+        """Walking routes from a point to an active report, avoiding reported
+        hazards where possible. Everything here is unverified guidance."""
+        graph = load_graph()
+        if graph is None:
+            raise ApiError(404, "no offline route data is installed")
+        params = parse_qs(query)
+        try:
+            lat_s, lon_s = params["from"][0].split(",")
+            start = (float(lat_s), float(lon_s))
+            if not (-90 <= start[0] <= 90 and -180 <= start[1] <= 180):
+                raise ValueError
+        except (KeyError, ValueError, IndexError) as exc:
+            raise ApiError(400, "from must be 'lat,lon'") from exc
+        target_id = (params.get("to") or [""])[0]
+        if not re.fullmatch(UUID_RE, target_id):
+            raise ApiError(400, "to must be a report id")
+        target = self.store.get_report(target_id)
+        now = self.clock()
+        if target is None or target.is_expired(now):
+            raise ApiError(404, "report not found (it may have expired)")
+        if target.lat is None:
+            raise ApiError(422, "that report has no location")
+        if target.category == "hazard":
+            raise ApiError(422, "route guidance is offered to help and resource reports, not to hazards")
+        hazards = [Hazard(r.id, r.text, r.lat, r.lon) for r in self.store.list_active(now=now)
+                   if r.category == "hazard" and r.lat is not None]
+        try:
+            plan = plan_routes(graph, start, (target.lat, target.lon), hazards,
+                               radius_m=DEFAULT_HAZARD_RADIUS_M)
+        except RouteError as exc:
+            raise ApiError(exc.status, exc.message) from exc
+        plan["destination"].update(id=target.id, category=target.category, text=target.text)
+        plan["disclaimer"] = DISCLAIMER
+        return plan
+
     def map_config(self) -> dict:
         public, _, problem = self.basemap()
         return {"basemap": public, "problem": problem or None, "projection": "web-mercator"}
@@ -304,6 +346,7 @@ _ROUTES_GET = [
     (re.compile(rf"^/api/reports/({UUID_RE})/qr\.svg$"), "qr"),
     (re.compile(rf"^/api/reports/({UUID_RE})/payload$"), "payload"),
     (re.compile(r"^/api/map$"), "map"),
+    (re.compile(r"^/api/route$"), "route"),
 ]
 
 
@@ -370,6 +413,8 @@ def make_handler(app: WebApp):
                         return self._send(200, body, "text/plain; charset=utf-8")
                     if name == "map":
                         return self._json(200, app.map_config())
+                    if name == "route":
+                        return self._json(200, app.route(urlsplit(self.path).query))
                 if path.startswith("/api/"):
                     return self._error(404, "unknown API endpoint")
                 return self._send(404, b"not found", "text/plain; charset=utf-8")

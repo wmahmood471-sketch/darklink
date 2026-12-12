@@ -295,7 +295,47 @@ input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--
 .pin { cursor: pointer; }
 .pin circle.halo { opacity: .25; }
 .pin:focus { outline: none; }
-.pin:focus-visible circle.core, .pin.selected circle.core { stroke: #fff; stroke-width: 3; }
+.pin .core { stroke: #0b0e14; stroke-width: 1.5; }
+.pin:focus-visible .core, .pin.selected .core { stroke: #fff; stroke-width: 3; }
+.pin .glyph { fill: #0b0e14; font: 800 13px var(--font); text-anchor: middle; pointer-events: none; }
+.pin-me .core { stroke: #fff; stroke-width: 2; }
+
+/* Bundled OpenStreetMap vector basemap */
+.vmap path { vector-effect: non-scaling-stroke; }
+.vm-green { fill: #11281d; }
+.vm-water { fill: #0f2c46; }
+.vm-waterway { fill: none; stroke: #1d4d78; stroke-width: 3px; }
+.vm-buildings { fill: #1e2638; stroke: #2b3650; stroke-width: .6px; }
+.vm-rail { fill: none; stroke: #6c5d84; stroke-width: 1.5px; stroke-dasharray: 6 4; }
+.vm-road_service { fill: none; stroke: #343f58; stroke-width: 1.5px; }
+.vm-road_path { fill: none; stroke: #3d4864; stroke-width: 1px; }
+.vm-road_minor { fill: none; stroke: #56627e; stroke-width: 2.5px; stroke-linecap: round; }
+.vm-road_major { fill: none; stroke: #8a96b2; stroke-width: 4px; stroke-linecap: round; }
+.map-grid-faint line { stroke: #1a2232; opacity: .5; }
+.map-grid-faint text { opacity: .6; }
+.vm-label { font: 600 11px var(--font); fill: #c3cad8; text-anchor: middle; paint-order: stroke; stroke: #0a0f18; stroke-width: 3px; pointer-events: none; }
+.vm-label-road { fill: #9aa5bd; font-weight: 500; font-style: italic; }
+.vm-label-green { fill: #6fcf9a; }
+.legend-icon { width: 12px; height: 12px; margin-right: 4px; vertical-align: -2px; }
+
+/* Route guidance */
+.route-overlay path, .route-overlay circle { vector-effect: non-scaling-stroke; }
+.hazard-zone { fill: rgba(255, 176, 32, .16); stroke: var(--hazard); stroke-width: 1.5px; stroke-dasharray: 5 4; }
+.route-casing { fill: none; stroke: #0b0e14; stroke-width: 9px; stroke-linecap: round; stroke-linejoin: round; }
+.route-line { fill: none; stroke-width: 5px; stroke-linecap: round; stroke-linejoin: round; }
+.route-line.route-shortest { stroke: var(--accent); stroke-dasharray: 2 9; }
+.route-line.route-avoid { stroke: var(--resource); }
+.legend-line { display: inline-block; width: 22px; height: 0; border-top: 4px solid; margin-right: 5px; vertical-align: 3px; }
+.legend-line.route-shortest { border-color: var(--accent); border-top-style: dotted; }
+.legend-line.route-avoid { border-color: var(--resource); }
+.route-list { display: grid; gap: 10px; margin: 8px 0; }
+.route-item { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--surface-2); }
+.route-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.route-warn { color: var(--hazard); margin: 6px 0 0; }
+.route-hz { display: block; color: var(--muted); font-size: .85rem; }
+.route-ok { color: var(--ok); margin: 6px 0 0; }
+.route-warnings { margin: 10px 0 0; padding-left: 18px; color: var(--muted); font-size: .85rem; }
+.route-pick p { margin: 0 0 8px; }
 .pin-help { fill: var(--help); }
 .pin-hazard { fill: var(--hazard); }
 .pin-resource { fill: var(--resource); }

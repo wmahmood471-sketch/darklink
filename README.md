@@ -255,7 +255,7 @@ then reports stay on this device (the top bar says so).
 | Reports | Feed sorted by urgency, filter by category, *Unverified* badge on every report, delivery state |
 | New | Category, message (280-char counter), optional location (device GPS, typed, or picked on the map), lifetime |
 | Report | Full details, relay path (hop trail), per-peer delivery table, QR code, copyable payload |
-| Map | Offline Web-Mercator map with pan/zoom/pinch and report pins. No tiles are downloaded |
+| Map | Bundled offline OpenStreetMap of the University of Manchester area, with pan/zoom/pinch. Help (circle), Hazard (triangle) and Resource (square) markers. Offline walking routes to help/resource reports, with an alternative that avoids reported hazards. Nothing is downloaded |
 | Network | Relay heartbeat, configured interfaces, peers actually heard, delivery counts, verification status |
 | QR | Import a report by pasted text, file, or camera (where the browser can read QR codes); share any report as QR |
 
@@ -269,9 +269,52 @@ Where connectivity data comes from (nothing is simulated in the UI):
 * **Interfaces**: what `reticulum/config` *configures*. This is not proof of
   a live link.
 
-**Offline basemap (optional).** With no basemap the map is a
-latitude/longitude grid. To add one, put an image (`.png`, `.jpg` or `.webp`)
-and `basemap.json` in `<node-dir>/map/`:
+### Offline map and route guidance
+
+The map is bundled: a vector map of the **University of Manchester and the
+surrounding area** (Oxford Road station to Whitworth Park, Hulme to Ardwick),
+built from OpenStreetMap data, **© OpenStreetMap contributors (ODbL)**. Source,
+date, licence and rebuild steps are in [`docs/MAP_DATA.md`](docs/MAP_DATA.md).
+No map tiles or other data are fetched at run time.
+
+* **Markers.** Help is a red circle, Hazard an amber triangle and Resource a
+  green square. Shape tells them apart, not colour alone. Selecting a marker
+  shows the report.
+* **Route here.** Help and resource reports have a *Route here* button (on the
+  map and on the report page). Choose a start by tapping the map, or with
+  *Use this device's location* (only on `localhost`/HTTPS, see LIMITATIONS).
+  The node computes a walking route on the bundled path graph
+  (`GET /api/route?from=lat,lon&to=<report id>`, A* in `going_dark/routing.py`).
+* **Avoiding hazards.** If the shortest route passes within 75 m of a reported
+  hazard, a second route is offered that keeps 75 m from every hazard with a
+  location. If no such route exists, the planner says so and offers the route
+  that passes near the fewest hazards. Hazard zones are drawn as dashed circles.
+* **Warnings.** Every route is marked *unverified*. The planner knows only the
+  map snapshot and what people have reported: no closures, crowds, fire or
+  flooding unless reported, and reports themselves are not verified.
+
+#### Demo launch (about one minute, no internet)
+
+```bash
+python -m going_dark init --node-dir nodes/mapdemo --label DEMO --listen 127.0.0.1:42421
+python -m going_dark.demo --node-dir nodes/mapdemo   # 5 DEMO: reports at real campus places
+python -m going_dark serve --node-dir nodes/mapdemo --port 8080
+open http://127.0.0.1:8080/#/map
+```
+
+Then select the green square at the Alan Gilbert Learning Commons, press
+**Route here**, zoom out one step and tap near Oxford Road station
+(north-west, where Oxford Road meets Whitworth Street). The shortest route
+runs down Oxford Road through the reported blockage. The green alternative goes
+round it. The demo prints the ids. To open a route directly:
+`http://127.0.0.1:8080/#/map?route=<resource id>&from=53.4741,-2.2423`.
+
+Seeded reports are ordinary reports. If `run` is active for that node they are
+relayed to peers until they expire (6 h), so use a separate demo node.
+
+**Extra image basemap (optional).** An operator can also overlay an image.
+Put the image (`.png`, `.jpg` or `.webp`) and `basemap.json` in
+`<node-dir>/map/`:
 
 ```json
 {"image": "area.png", "north": 51.52, "south": 51.49, "east": -0.10, "west": -0.15,
@@ -298,8 +341,15 @@ without the offline app-shell cache.
 ### Phase 2 tests
 
 ```bash
-GOING_DARK_SKIP_RNS=1 python -m pytest -q tests/test_web.py tests/test_qr.py
+GOING_DARK_SKIP_RNS=1 python -m pytest -q tests/test_web.py tests/test_qr.py tests/test_routing.py
 ```
+
+`test_routing.py` checks the bundled data (attribution, coverage, one
+connected graph), that route lengths are plausible, and that the alternative
+keeps its distance from hazards. It also covers the fallback when a hazard
+cannot be avoided, rejection of points outside the map area, every
+`/api/route` error code, that the basemap is served and precached, and the
+demo seed.
 
 `test_web.py` starts the real HTTP server on a free port and covers static
 files and security headers, path traversal, status from real local state,
@@ -310,5 +360,6 @@ independent reader (itself checked against `segno` when installed).
 
 ## Not yet done
 
-Navigation/routing, LXMF propagation nodes, mobile packaging, LoRa/RNode
-hardware, browser end-to-end tests in CI, and physical-device verification.
+Turn-by-turn navigation, live position tracking, and maps of other areas.
+Also not done: LXMF propagation nodes, mobile packaging, LoRa/RNode hardware,
+browser end-to-end tests in CI, and physical-device verification.
