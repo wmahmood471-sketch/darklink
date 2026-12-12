@@ -12,15 +12,27 @@
   const main = $('#main');
   const CATS = ['help', 'hazard', 'resource'];
   const CAT_LABEL = { help: 'Help needed', hazard: 'Hazard', resource: 'Resource' };
+  const CAT_HINT = { help: 'People who need assistance', hazard: 'Dangers to avoid', resource: 'Water, shelter, aid, power' };
   const CACHE_KEY = 'going-dark:last-reports';
   const DRAFT_KEY = 'going-dark:draft';
   const STATUS_POLL_MS = 5000;
 
   const ICON = {
-    help: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 1 21h22zm-1 7h2v6h-2zm0 8h2v2h-2z"/></svg>',
-    hazard: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.4 1.2 4.5 3 5.7V17h8v-2.3c1.8-1.2 3-3.3 3-5.7a7 7 0 0 0-7-7zM9 19h6v2H9z"/></svg>',
-    resource: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2s-6 7-6 12a6 6 0 0 0 12 0c0-5-6-12-6-12z"/></svg>',
+    help: '<svg aria-hidden="true" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm-1.2 4.5h2.4l-.35 8h-1.7zM12 15.8a1.45 1.45 0 1 1 0 2.9 1.45 1.45 0 0 1 0-2.9z"/></svg>',
+    hazard: '<svg aria-hidden="true" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M10.3 3.2a2 2 0 0 1 3.4 0l8.6 15A2 2 0 0 1 20.6 21H3.4a2 2 0 0 1-1.7-2.8zM10.9 8.5h2.2l-.3 6.2h-1.6zM12 16a1.3 1.3 0 1 1 0 2.6 1.3 1.3 0 0 1 0-2.6z"/></svg>',
+    resource: '<svg aria-hidden="true" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zm4.75 4v3.75H7v2.5h3.75V17h2.5v-3.75H17v-2.5h-3.75V7z"/></svg>',
     empty: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h10v2H4z"/></svg>',
+    clock: '<svg aria-hidden="true" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm-1 3h2v5.6l3.7 2.2-1 1.7L11 13.7z"/></svg>',
+    pin: '<svg aria-hidden="true" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2a7 7 0 0 1 7 7c0 5.2-7 13-7 13S5 14.2 5 9a7 7 0 0 1 7-7zm0 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>',
+    user: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4.4 0 8 2 8 4.5V21H4v-3.5C4 15 7.6 13 12 13z"/></svg>',
+    relay: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 9.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM6.3 6.3l1.4 1.4a6 6 0 0 0 0 8.6l-1.4 1.4a8 8 0 0 1 0-11.4zm11.4 0a8 8 0 0 1 0 11.4l-1.4-1.4a6 6 0 0 0 0-8.6zM3.5 3.5l1.4 1.4a10 10 0 0 0 0 14.2l-1.4 1.4a12 12 0 0 1 0-17zm17 0a12 12 0 0 1 0 17l-1.4-1.4a10 10 0 0 0 0-14.2z"/></svg>',
+    peers: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zm8 1a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM8 13c3.9 0 7 1.8 7 4v3H1v-3c0-2.2 3.1-4 7-4zm8 .5c3.4 0 7 1.4 7 3.5v3h-6v-3c0-1.4-.7-2.6-1.9-3.5z"/></svg>',
+    inbox: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a1 1 0 0 1 1 1v8l2.3-2.3 1.4 1.4L12 15.8l-4.7-4.7 1.4-1.4L11 12V4a1 1 0 0 1 1-1z"/></svg>',
+    check: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9.5 16.2-4.2-4.2-1.4 1.4 5.6 5.6 11-11-1.4-1.4z"/></svg>',
+    shield: '<svg aria-hidden="true" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5zm-1.1 13.6-3.6-3.6 1.4-1.4 2.2 2.2 4.9-4.9 1.4 1.4z"/></svg>',
+    qr: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zm8-2h3v3h-3zm5 0h3v3h-3zm-5 5h3v3h-3zm5 0h3v3h-3z"/></svg>',
+    map: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3 3 5.5v15.5l6-2.5 6 2.5 6-2.5V3l-6 2.5zm0 2.2 6 2.5v11.1l-6-2.5z"/></svg>',
+    paste: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 2h6a1 1 0 0 1 1 1v1h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3V3a1 1 0 0 1 1-1zm1 2v2h4V4zM7 10v2h10v-2zm0 4v2h7v-2z"/></svg>',
     plus: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/></svg>',
     minus: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11h16v2H4z"/></svg>',
     target: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 2h2v3.07A7 7 0 0 1 18.93 11H22v2h-3.07A7 7 0 0 1 13 18.93V22h-2v-3.07A7 7 0 0 1 5.07 13H2v-2h3.07A7 7 0 0 1 11 5.07zm1 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg>',
@@ -177,6 +189,8 @@
 
   function reportCard(r, now) {
     return html`<a class="report cat-${r.category}" href="#/report/${r.id}">
+      <span class="report-icon" aria-hidden="true">${raw(ICON[r.category])}</span>
+      <div class="report-body">
       <div class="report-top">
         <span class="badge badge-${r.category}">${CAT_LABEL[r.category]}</span>
         <span class="badge badge-unverified">Unverified</span>
@@ -185,10 +199,11 @@
       </div>
       <p class="report-text">${r.text}</p>
       <div class="report-meta">
-        <span>From ${r.origin}</span>
-        <span title="${absTime(r.created_at)}">${ago(r.created_at, now)}</span>
+        <span>${raw(ICON.user)}${r.origin}</span>
+        <span title="${absTime(r.created_at)}">${raw(ICON.clock)}${ago(r.created_at, now)}</span>
         <span>Expires ${inFuture(r.expires_at, now)}</span>
-        ${r.lat !== null && r.lat !== undefined ? html`<span>📍 ${fmtCoord(r.lat, r.lon)}</span>` : html`<span>No location</span>`}
+        ${r.lat !== null && r.lat !== undefined ? html`<span>${raw(ICON.pin)}${fmtCoord(r.lat, r.lon)}</span>` : html`<span class="faint">No location</span>`}
+      </div>
       </div>
     </a>`;
   }
@@ -197,7 +212,15 @@
     return html`<div class="hops" aria-label="Relay path">${trail.map((h, i) => html`${i ? html`<span class="hop-arrow" aria-hidden="true">→</span>` : ''}<span class="hop ${h === here ? 'hop-here' : ''}">${h}</span>`)}</div>`;
   }
 
-  const empty = (msg, extra = '') => html`<div class="card empty">${raw(ICON.empty)}<p>${msg}</p>${extra}</div>`;
+  const emptyArt = raw(`<svg class="empty-art" aria-hidden="true" viewBox="0 0 120 120">
+    <circle cx="60" cy="60" r="56" class="ea-ring"/><circle cx="60" cy="60" r="38" class="ea-ring ea-ring-2"/>
+    <circle cx="60" cy="60" r="20" class="ea-core"/><path class="ea-wave" d="M44 44a22 22 0 0 0 0 32M76 44a22 22 0 0 1 0 32"/>
+    <circle cx="60" cy="60" r="5" class="ea-dot"/></svg>`);
+  const empty = (msg, extra = '', title = '') => html`<div class="card empty">${emptyArt}
+    ${title ? html`<h2 class="empty-title">${title}</h2>` : ''}<p>${msg}</p>${extra ? html`<div class="empty-actions">${extra}</div>` : ''}</div>`;
+  const quickCreate = () => html`<a class="btn btn-help btn-sm" href="#/new?category=help">${raw(ICON.help)}Need help</a>
+    <a class="btn btn-hazard btn-sm" href="#/new?category=hazard">${raw(ICON.hazard)}Hazard</a>
+    <a class="btn btn-resource btn-sm" href="#/new?category=resource">${raw(ICON.resource)}Resource</a>`;
 
   // ------------------------------------------------------------------ //
   // Views
@@ -209,30 +232,39 @@
     const now = rep ? rep.server_time : Date.now() / 1000;
     const ls = linkState();
     const recent = rep ? rep.reports.slice(0, 4) : [];
+    const byCat = s ? s.reports.by_category : CATS.reduce((o, c) => ({ ...o, [c]: rep ? rep.reports.filter((r) => r.category === c).length : 0 }), {});
     render(main, html`
-      <div class="page-head"><div><h1>${s ? `Node ${s.node.label}` : 'Going Dark'}</h1>
-        <p class="muted">Offline emergency reports relayed between nearby devices.</p></div></div>
-      ${disclaimer()}
-      ${cachedNotice()}
-      <section class="card" aria-labelledby="h-send">
-        <h2 id="h-send">Send a report</h2>
-        <div class="quick-actions">
-          <a class="btn btn-help" href="#/new?category=help">${raw(ICON.help)}Need help</a>
-          <a class="btn btn-hazard" href="#/new?category=hazard">${raw(ICON.hazard)}Hazard</a>
-          <a class="btn btn-resource" href="#/new?category=resource">${raw(ICON.resource)}Resource</a>
+      <section class="hero" aria-labelledby="h-hero">
+        <div class="hero-text">
+          <p class="eyebrow"><span class="dot ${ls.cls}" aria-hidden="true"></span>${s ? `Node ${s.node.label}` : 'Going Dark'} · offline mesh</p>
+          <h1 id="h-hero">Situation overview</h1>
+          <p class="muted">Emergency reports relayed device to device, with no internet or mobile network.</p>
+        </div>
+        <div class="hero-counts" aria-label="Active reports by category">
+          ${CATS.map((c) => html`<a class="hero-count cat-${c}" href="#/feed" data-cat="${c}"><span class="hc-icon" aria-hidden="true">${raw(ICON[c])}</span>
+            <span class="hc-num">${byCat[c] ?? 0}</span><span class="hc-label">${CAT_LABEL[c]}</span></a>`)}
         </div>
       </section>
-      <section class="grid grid-4" aria-label="Node status">
-        <div class="card stat"><span class="stat-label">Relay process</span>
+      ${disclaimer()}
+      ${cachedNotice()}
+      <section class="card card-flat" aria-labelledby="h-send">
+        <div class="card-head"><h2 id="h-send">Send a report</h2><span class="muted small">Choose what you are reporting</span></div>
+        <div class="quick-actions">
+          ${CATS.map((c) => html`<a class="btn btn-${c}" href="#/new?category=${c}"><span class="qa-icon">${raw(ICON[c])}</span>
+            <span class="qa-label">${c === 'help' ? 'Need help' : CAT_LABEL[c]}</span><span class="qa-hint">${CAT_HINT[c]}</span></a>`)}
+        </div>
+      </section>
+      <section class="grid grid-4 stats" aria-label="Node status">
+        <div class="card stat"><span class="stat-icon" aria-hidden="true">${raw(ICON.relay)}</span><span class="stat-label">Relay process</span>
           <span class="stat-value"><span class="dot big-dot ${ls.cls}" aria-hidden="true"></span>${s ? (s.relay_process.state === 'running' ? 'Running' : 'Stopped') : 'Unknown'}</span>
           <span class="stat-note">${s && s.relay_process.heartbeat_age_s !== null ? `Heartbeat ${Math.round(s.relay_process.heartbeat_age_s)} s ago` : 'No heartbeat seen'}</span></div>
-        <div class="card stat"><span class="stat-label">Peers heard</span>
+        <div class="card stat"><span class="stat-icon" aria-hidden="true">${raw(ICON.peers)}</span><span class="stat-label">Peers heard</span>
           <span class="stat-value">${s ? s.peers.heard_recently : '–'}</span>
           <span class="stat-note">${s ? `in the last ${Math.round(s.peers.recent_window_s / 60)} min · ${s.peers.heard_total} ever` : '—'}</span></div>
-        <div class="card stat"><span class="stat-label">Active reports</span>
+        <div class="card stat"><span class="stat-icon" aria-hidden="true">${raw(ICON.empty)}</span><span class="stat-label">Active reports</span>
           <span class="stat-value">${s ? s.reports.active : (rep ? rep.reports.length : '–')}</span>
           <span class="stat-note">${s ? CATS.map((c) => `${s.reports.by_category[c]} ${c}`).join(' · ') : '—'}</span></div>
-        <div class="card stat"><span class="stat-label">Peer ACKs</span>
+        <div class="card stat"><span class="stat-icon" aria-hidden="true">${raw(ICON.shield)}</span><span class="stat-label">Peer ACKs</span>
           <span class="stat-value">${s ? s.deliveries.acknowledged : '–'}</span>
           <span class="stat-note">${s ? `${s.deliveries.in_flight} sending · ${s.deliveries.failed_retrying} retrying` : '—'}</span></div>
       </section>
@@ -241,16 +273,20 @@
         <code>python -m going_dark run --node-dir …</code></span></div>` : ''}
       <section class="card" aria-labelledby="h-recent">
         <div class="card-head"><h2 id="h-recent">Latest reports</h2><a class="btn btn-sm btn-ghost" href="#/feed">View all</a></div>
-        ${recent.length ? html`<div class="report-list">${recent.map((r) => reportCard(r, now))}</div>`
-          : html`<p class="muted">${rep ? 'No active reports yet.' : 'Reports could not be loaded.'}</p>`}
+        ${recent.length ? html`<div class="report-list two-col">${recent.map((r) => reportCard(r, now))}</div>`
+          : rep ? html`<div class="empty empty-inline">${emptyArt}<h3 class="empty-title">All quiet</h3>
+              <p>No active reports on this node. New reports from this device or from nearby peers appear here.</p>
+              <div class="empty-actions">${quickCreate()}</div></div>`
+            : html`<p class="muted">Reports could not be loaded.</p>`}
       </section>`);
+    $$('.hero-count').forEach((a) => a.addEventListener('click', () => { state.filter = a.dataset.cat; }));
   }
 
   async function viewFeed() {
     await loadReports();
     const rep = state.reports;
     if (!rep) {
-      render(main, html`<div class="page-head"><h1>Reports</h1></div>${empty('The node could not be reached and no cached copy is saved in this browser.')}`);
+      render(main, html`<div class="page-head"><h1>Reports</h1></div>${empty('The node could not be reached and no cached copy is saved in this browser. Check that the node is running and this device is on the same network.', '', 'Node unreachable')}`);
       return;
     }
     const now = state.reportsFromCache ? Date.now() / 1000 : rep.server_time;
@@ -266,7 +302,9 @@
         ${['all', ...CATS].map((c) => html`<button type="button" class="chip" data-filter="${c}" aria-pressed="${state.filter === c}">${c === 'all' ? 'All' : CAT_LABEL[c]}<span class="count">${counts[c]}</span></button>`)}
       </div>
       ${list.length ? html`<div class="report-list two-col">${list.map((r) => reportCard(r, now))}</div>`
-        : empty(rep.reports.length ? 'No reports in this category.' : 'No active reports on this node.', html`<a class="btn btn-primary" href="#/new">Create the first report</a>`)}`);
+        : rep.reports.length
+          ? empty(`There are no active ${CAT_LABEL[state.filter].toLowerCase()} reports right now.`, html`<button type="button" class="btn btn-sm" data-filter="all">Show all reports</button>`, 'Nothing in this category')
+          : empty('Reports created here or received from nearby peers will appear here, sorted by urgency. Reports expire automatically.', quickCreate(), 'No active reports')}`);
     $$('[data-filter]').forEach((b) => b.addEventListener('click', () => { state.filter = b.dataset.filter; viewFeed(); }));
   }
 
@@ -443,7 +481,7 @@
         <section class="card" aria-labelledby="h-qr">
           <h2 id="h-qr">Share by QR code</h2>
           <p class="muted small">For a device that cannot connect to the mesh: scan this, or paste the text below into its QR / Import page.</p>
-          <div class="qr-box"><img src="/api/reports/${r.id}/qr.svg" alt="QR code containing this report" width="360" height="360"></div>
+          <div class="qr-frame"><div class="qr-box"><img src="/api/reports/${r.id}/qr.svg" alt="QR code containing this report" width="360" height="360"></div></div>
           <div class="payload" id="payload" tabindex="0" aria-label="Report payload text">Loading…</div>
           <div class="inline">
             <button type="button" class="btn btn-sm" id="copy-payload">Copy text</button>
@@ -626,7 +664,10 @@
       <p class="hint">Positions are as reported by the sender and are not verified. Do not rely on this map for route safety.</p>
       <section class="card" id="map-detail" aria-live="polite" hidden></section>
       <section class="card" aria-labelledby="h-maplist"><h2 id="h-maplist">Reports on the map</h2>
-        ${reports.length ? html`<div class="report-list two-col">${reports.map((r) => reportCard(r, now))}</div>` : html`<p class="muted">No active report has a location.</p>`}
+        ${reports.length ? html`<div class="report-list two-col">${reports.map((r) => reportCard(r, now))}</div>`
+          : html`<div class="empty empty-inline">${emptyArt}<h3 class="empty-title">No reports on the map</h3>
+            <p>Reports with a location appear here as markers. Add a location when you create a report.</p>
+            <div class="empty-actions">${quickCreate()}</div></div>`}
       </section>`);
 
     const wrap = $('#map-wrap');
@@ -1056,11 +1097,16 @@
     const hasDetector = 'BarcodeDetector' in window;
     const canCamera = hasDetector && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
     render(main, html`
-      <div class="page-head"><div><h1>QR / Import</h1>
+      <div class="page-head"><div><h1>QR hand-off</h1>
         <p class="muted">Move a report between devices with no network at all: show its QR code, or paste its text.</p></div></div>
       ${disclaimer()}
+      <ol class="steps" aria-label="How QR hand-off works">
+        <li><span class="step-num">1</span><span><strong>Show</strong> a report's QR code on one device</span></li>
+        <li><span class="step-num">2</span><span><strong>Scan</strong> it with the other device's camera</span></li>
+        <li><span class="step-num">3</span><span><strong>Paste</strong> the text below. It is verified, then relayed</span></li>
+      </ol>
       <div class="grid grid-2">
-        <section class="card" aria-labelledby="h-import"><h2 id="h-import">Import a report</h2>
+        <section class="card" aria-labelledby="h-import"><div class="card-head"><h2 id="h-import"><span class="h-icon" aria-hidden="true">${raw(ICON.paste)}</span>Import a report</h2></div>
           <form id="import-form" novalidate>
             <div class="form-row"><label for="payload-in">Report text (JSON)</label>
               <textarea id="payload-in" spellcheck="false" autocapitalize="off" placeholder='{"v":1,"id":"…","category":"help",…}'></textarea>
@@ -1078,13 +1124,15 @@
             : 'This browser has no built-in QR reader (Safari on macOS usually does not). Use the phone camera or a scanner app, then paste the text here.'}
             Imported reports are validated exactly like reports from a peer, then relayed.</p>
         </section>
-        <section class="card" aria-labelledby="h-share"><h2 id="h-share">Share a report</h2>
+        <section class="card" aria-labelledby="h-share"><div class="card-head"><h2 id="h-share"><span class="h-icon" aria-hidden="true">${raw(ICON.qr)}</span>Share a report</h2></div>
           ${reports.length ? html`<div class="form-row"><label for="share-sel">Report</label>
             <select id="share-sel">${reports.map((r) => html`<option value="${r.id}">${CAT_LABEL[r.category]} · ${r.text.slice(0, 60)}</option>`)}</select></div>
-            <div class="qr-box"><img id="share-img" alt="QR code for the selected report" width="360" height="360"></div>
+            <div class="qr-frame"><div class="qr-box"><img id="share-img" alt="QR code for the selected report" width="360" height="360"></div></div>
             <p class="hint">Open the report for its full details and copyable text.</p>
             <a class="btn btn-sm" id="share-open" href="#">Open report</a>`
-            : html`<p class="muted">No active reports to share.</p>`}
+            : html`<div class="empty empty-inline">${emptyArt}<h3 class="empty-title">Nothing to share yet</h3>
+              <p>Create a report, then show its QR code here so another device can import it without any network.</p>
+              <div class="empty-actions">${quickCreate()}</div></div>`}
         </section>
       </div>`);
 

@@ -4,7 +4,7 @@
 // Browsers only run service workers on https:// or http://localhost.
 'use strict';
 
-const CACHE = 'going-dark-shell-v2';
+const CACHE = 'going-dark-shell-v3';
 // The shell includes the bundled OpenStreetMap basemap (ODbL), so the map works offline.
 const SHELL = [
   '/',
