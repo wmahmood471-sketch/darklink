@@ -1,6 +1,6 @@
 # Offline map data
 
-Going Dark ships an offline map of the **University of Manchester and the
+DarkLink ships an offline map of the **University of Manchester and the
 surrounding area**. Nothing is downloaded when the app runs.
 
 | | |

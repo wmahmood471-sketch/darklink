@@ -1,6 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#11151f"/>
-  <circle cx="32" cy="32" r="6" fill="#f2f4f8"/>
-  <path d="M20 20a17 17 0 0 0 0 24M44 20a17 17 0 0 1 0 24" fill="none" stroke="#ff4d5e" stroke-width="4" stroke-linecap="round"/>
-  <path d="M13 13a27 27 0 0 0 0 38M51 13a27 27 0 0 1 0 38" fill="none" stroke="#ffb020" stroke-width="4" stroke-linecap="round" opacity=".85"/>
+  <title>DarkLink</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a2438"/><stop offset="1" stop-color="#090d15"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+  <rect x=".75" y=".75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#31405c" stroke-width="1.5"/>
+  <!-- mesh links -->
+  <path d="M32 15 15 45h34z" fill="none" stroke="#82b4ff" stroke-width="3" stroke-linejoin="round" opacity=".55"/>
+  <path d="M32 15v17M15 45l17-13M49 45 32 32" stroke="#82b4ff" stroke-width="3" stroke-linecap="round"/>
+  <!-- nodes: help, hazard, resource around a relay -->
+  <circle cx="32" cy="15" r="6.5" fill="#ff4f5e"/>
+  <circle cx="15" cy="45" r="6.5" fill="#ffb224"/>
+  <circle cx="49" cy="45" r="6.5" fill="#2fd38c"/>
+  <circle cx="32" cy="32" r="5" fill="#f2f5fa"/>
 </svg>

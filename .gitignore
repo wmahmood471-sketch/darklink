@@ -1,6 +1,11 @@
-# Going Dark: local node data (identities, Reticulum state, SQLite stores)
+# DarkLink: local node data (identities, Reticulum state, SQLite stores)
 sim/
 nodes/
+# Node runtime state, wherever a node directory lives
+identity
+runtime.json
+_backups/
+*.db
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm

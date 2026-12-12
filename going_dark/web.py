@@ -1,4 +1,4 @@
-"""Offline web interface and JSON API for one Going Dark node.
+"""Offline web interface and JSON API for one DarkLink node.
 
 Standard library only (``http.server``). The server shares the node's SQLite
 database with the relay process (``python -m going_dark run``) exactly like
@@ -74,9 +74,10 @@ CSP = (
 VERIFICATION = [
     {"item": "Report storage, validation and relay rules", "status": "unit-tested"},
     {"item": "A -> B -> C relay over real Reticulum/LXMF", "status": "localhost simulation only; 42/42 runs passed after reliability fixes"},
+    {"item": "Offline use on a MacBook (Wi-Fi off, localhost)", "status": "manually tested by the team"},
+    {"item": "iPhone Safari as a browser client of a laptop node (report, map, routing, QR import)", "status": "manually tested by the team on one iPhone"},
     {"item": "Relay between separate physical devices", "status": "not verified"},
-    {"item": "QR codes scanned by phone cameras", "status": "not verified"},
-    {"item": "Android / iOS / Windows", "status": "not tested"},
+    {"item": "Android / Windows", "status": "not tested"},
 ]
 
 
@@ -254,7 +255,7 @@ class WebApp:
         report = self.store.get_report(report_id)
         if report is None or report.is_expired(self.clock()):
             raise ApiError(404, "report not found (it may have expired)")
-        return payload_svg(report.to_bytes(), title=f"Going Dark {report.category} report {report.id}")
+        return payload_svg(report.to_bytes(), title=f"DarkLink {report.category} report {report.id}")
 
     def report_payload(self, report_id: str) -> str:
         report = self.store.get_report(report_id)

@@ -1,4 +1,4 @@
-/* Going Dark — offline UI. System fonts only; no external assets. */
+/* DarkLink — offline UI. System fonts only; no external assets. */
 :root {
   /* Surfaces: deep blue-black, lifted in small steps */
   --bg: #070a10;
@@ -729,3 +729,9 @@ main > * { animation: rise .22s ease-out both; }
 .empty-art .ea-ring-2 { stroke: #44598a; }
 .empty-art .ea-core { fill: rgba(130, 180, 255, .12); stroke: rgba(130, 180, 255, .55); }
 .empty-actions .btn svg { fill: currentColor; margin: 0; }
+
+/* DarkLink brand */
+.brand-name { font-weight: 800; letter-spacing: -.02em; }
+.brand-accent { color: var(--accent); }
+.brand img { filter: drop-shadow(0 0 10px rgba(130, 180, 255, .35)); border-radius: 7px; }
+.tagline { margin: 0 0 6px; font-family: var(--font-display); font-weight: 650; font-size: 1.05rem; color: #cfe0ff; letter-spacing: -.005em; }

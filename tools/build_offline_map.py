@@ -1,4 +1,4 @@
-"""Build Going Dark's bundled offline map from an OpenStreetMap extract.
+"""Build DarkLink's bundled offline map from an OpenStreetMap extract.
 
     # 1. download the extract once (needs internet; ~19 MB, one request)
     python tools/build_offline_map.py fetch --out /tmp/uom-osm.json

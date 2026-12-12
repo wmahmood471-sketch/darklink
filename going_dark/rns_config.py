@@ -1,6 +1,6 @@
 """Generate per-node Reticulum configuration files.
 
-Every Going Dark node gets its own Reticulum config directory so several
+Every DarkLink node gets its own Reticulum config directory so several
 nodes can run as independent processes on one machine (the localhost
 simulation) or one per device (physical tests).
 
@@ -21,7 +21,7 @@ Choices, all deliberate:
   about 2**25 hashes on one core: on average ~150 s on an Apple Silicon
   laptop, randomly anywhere from seconds to many minutes, and far longer on a
   phone. Until it finishes the node cannot be discovered at all, which was
-  the main cause of the intermittent A -> B -> C failures. Going Dark nodes
+  the main cause of the intermittent A -> B -> C failures. DarkLink nodes
   use a cheaper, still-enforced stamp (``ANNOUNCE_STAMP_VALUE``) and accept
   announces whose stamp is at least ``ANNOUNCE_STAMP_COST``. Stamp checking
   stays enabled and announce signatures are verified exactly as before.

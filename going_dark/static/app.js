@@ -1,4 +1,4 @@
-// Going Dark — offline web UI for one node. No external dependencies.
+// DarkLink (package going_dark) — offline web UI for one node. No external dependencies.
 // Everything shown about connectivity comes from /api/status, which reads the
 // node's real local state. Nothing here invents peers, links or deliveries.
 'use strict';
@@ -236,8 +236,9 @@
     render(main, html`
       <section class="hero" aria-labelledby="h-hero">
         <div class="hero-text">
-          <p class="eyebrow"><span class="dot ${ls.cls}" aria-hidden="true"></span>${s ? `Node ${s.node.label}` : 'Going Dark'} · offline mesh</p>
+          <p class="eyebrow"><span class="dot ${ls.cls}" aria-hidden="true"></span>${s ? `Node ${s.node.label}` : 'DarkLink'} · offline mesh</p>
           <h1 id="h-hero">Situation overview</h1>
+          <p class="tagline">When networks fail, we stay connected.</p>
           <p class="muted">Emergency reports relayed device to device, with no internet or mobile network.</p>
         </div>
         <div class="hero-counts" aria-label="Active reports by category">
@@ -485,7 +486,7 @@
           <div class="payload" id="payload" tabindex="0" aria-label="Report payload text">Loading…</div>
           <div class="inline">
             <button type="button" class="btn btn-sm" id="copy-payload">Copy text</button>
-            <a class="btn btn-sm" href="/api/reports/${r.id}/qr.svg" download="going-dark-${r.id}.svg">Download QR</a>
+            <a class="btn btn-sm" href="/api/reports/${r.id}/qr.svg" download="darklink-${r.id}.svg">Download QR</a>
           </div>
           <p class="hint">QR scanning with phone cameras has not been verified yet.</p>
         </section>
@@ -1240,7 +1241,7 @@
       render(main, empty('Something went wrong showing this page.', html`<a class="btn" href="#/home">Home</a>`));
     }
     const h1 = $('h1', main);
-    document.title = h1 ? `${h1.textContent} · Going Dark` : 'Going Dark';
+    document.title = h1 ? `${h1.textContent} · DarkLink` : 'DarkLink';
     if (route.navigated) main.focus({ preventScroll: true });
     route.navigated = true;
     window.scrollTo(0, 0);

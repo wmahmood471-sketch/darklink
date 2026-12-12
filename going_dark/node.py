@@ -1,4 +1,4 @@
-"""Command-line Going Dark node.
+"""Command-line DarkLink node (Python package: going_dark).
 
     python -m going_dark init   --node-dir DIR --label B --listen 127.0.0.1:4242
     python -m going_dark init   --node-dir DIR --label A --connect 127.0.0.1:4242
@@ -215,7 +215,7 @@ def cmd_run(args) -> int:  # pragma: no cover — needs RNS; exercised by the in
 
 # ---------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="going_dark", description="Going Dark Phase 1 node")
+    p = argparse.ArgumentParser(prog="going_dark", description="DarkLink node: offline emergency reports over Reticulum/LXMF")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -268,7 +268,7 @@ def cmd_serve(args) -> int:  # pragma: no cover — blocking server loop; covere
     load_label(node_dir)  # fail early on an uninitialised node
     server = make_server(node_dir, args.host, args.port)
     host, port = server.server_address[:2]
-    print(f"Going Dark web interface: http://{host}:{port}/", flush=True)
+    print(f"DarkLink web interface: http://{host}:{port}/", flush=True)
     print(DISCLAIMER, flush=True)
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print("WARNING: listening beyond this computer. Anyone on the same network can read and "

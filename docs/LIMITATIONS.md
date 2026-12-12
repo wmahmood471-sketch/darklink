@@ -11,14 +11,19 @@ Recorded 2026-12-12. Update this file as items are verified or resolved.
   discovery by minutes; reports reaching a peer before it knew the sender's
   identity; a fixed 60 s wait before retrying after a delivery proof; and no
   announce on links that reconnected. After the fixes: full suite 264 passed,
-  11 skipped; 42 of 42 localhost simulation runs passed (details in the
-  README). This is still **localhost only**.
-* **Cheaper announce proof-of-work (deliberate trade-off).** Going Dark
+  11 skipped; 42 of 42 localhost simulation runs passed (details in
+  TECHNICAL.md). Relay between nodes is still **localhost only**.
+* **Manual device tests by the team (2026-12-12).** A MacBook with Wi-Fi off
+  using the UI at `localhost`; and one iPhone in Safari, as a browser client of
+  the MacBook node over local Wi-Fi (report creation, offline map,
+  hazard-aware routing, QR scan and import). The iPhone does not run a relay
+  node. Relay between independent physical devices remains untested.
+* **Cheaper announce proof-of-work (deliberate trade-off).** DarkLink
   configs set `destination_value = 16`, `destination_cost = 15` instead of
   Reticulum's defaults (25 / 23.5). Stamps stay enforced, but flooding the
   network with announces is cheaper for an attacker. Standard Reticulum
   nodes with default settings reject our announces, and nodes initialised by
-  an older Going Dark version reject up-to-date ones (re-run `init`; `run`
+  an older version (from before the rename, Going Dark) reject up-to-date ones (re-run `init`; `run`
   warns about this).
 * **Held unverified messages are bounded** (32 messages, 8 KB each, 30 s).
   Under a flood of messages from unknown senders, genuine ones can be
@@ -167,7 +172,8 @@ Recorded 2026-12-12. Update this file as items are verified or resolved.
   HTTP, not localhost. Browsers then block geolocation ("Use this device's
   location" fails) and camera access ("Scan with camera" is hidden). Those
   users must type or map-pick coordinates, and scan QR codes with the
-  phone's own camera app and paste the text. Not yet checked on real phones.
+  phone's own camera app and paste the text. Checked manually on one iPhone
+  (Safari); Android not checked.
 * **Offline app shell** (service worker) only works on `localhost`/HTTPS.
   The last report list is cached in the browser's `localStorage` and is shown
   with a "Cached copy" warning when the node is unreachable.
@@ -176,7 +182,7 @@ Recorded 2026-12-12. Update this file as items are verified or resolved.
   `runtime.json` would look running for up to 15 s.
 * **Browser coverage.** Layout and flows were checked in headless Chrome at
   phone (390 px), tablet (820 px) and desktop (1366 px) sizes. Safari and
-  real phones have not been checked automatically yet.
+  Safari on one iPhone was checked manually; there are no automated Safari tests.
 
 ## 6. Out of scope so far
 

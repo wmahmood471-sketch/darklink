@@ -1,4 +1,4 @@
-# Testing Going Dark between physical devices without internet
+# Testing DarkLink between physical devices without internet
 
 **Status: not yet carried out.** Everything below is a test plan. Until you
 have run it and recorded the results (section 8), physical device-to-device
@@ -41,7 +41,7 @@ python -m going_dark.simulation --work-dir "sim-$(date +%s)" --port 42420
 The simulation must print `PASS (localhost simulation only)`. All laptops should
 have the **same rns and lxmf versions** (compare `requirements.lock`).
 
-If any laptop has node directories from an older Going Dark version, `run`
+If any laptop has node directories from an older version, `run`
 prints a warning about a missing `[stamps]` section. Re-run `init` with the same
 options (it keeps the identity and reports) or use fresh directories. Mixed
 old/new nodes cannot hear each other.

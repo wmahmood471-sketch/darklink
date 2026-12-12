@@ -1,10 +1,10 @@
-// Going Dark service worker: keeps the app shell available offline.
+// DarkLink service worker: keeps the app shell available offline.
 // API responses are never cached here; the app keeps its own clearly labelled
 // "cached copy" of the last report list in localStorage.
 // Browsers only run service workers on https:// or http://localhost.
 'use strict';
 
-const CACHE = 'going-dark-shell-v3';
+const CACHE = 'going-dark-shell-v4';
 // The shell includes the bundled OpenStreetMap basemap (ODbL), so the map works offline.
 const SHELL = [
   '/',
