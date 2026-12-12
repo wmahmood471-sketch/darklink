@@ -1,0 +1,6 @@
+# Reticulum Network Stack and LXMF messaging (both MIT-licensed, pure Python).
+# Versions are intentionally unpinned until verified locally; after a working
+# run, record the exact versions with:  python -m pip freeze > requirements.lock
+rns
+lxmf
+pytest>=7

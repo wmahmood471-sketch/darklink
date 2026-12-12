@@ -1,0 +1,109 @@
+# Phase 1 — Technical limitations and open risks
+
+Recorded 2026-12-12. Update this file as items are verified or resolved.
+
+## 1. Verification status (read first)
+
+* **Nothing in Phase 1 has been executed yet.** The code and tests were
+  written in a session where installing packages and running Python were not
+  permitted. Expect at least minor fixes on first run. Until
+  `python -m pytest` passes on a real machine, treat every component as
+  *unverified*.
+* **The A → B → C demo is a localhost simulation.** Three OS processes on one
+  computer exchange data over TCP on `127.0.0.1`. The simulation exercises
+  the real Reticulum and LXMF libraries, real cryptographic identities, real
+  LXMF delivery proofs and separate SQLite files. It does **not** exercise
+  radios, Wi-Fi, hotspots, Bluetooth, LoRa, packet loss, latency, or device
+  sleep. It is **not** physical device verification.
+* **No physical device has been tested.** Android, iOS, Windows and Linux are
+  all untested. The development target is macOS on Apple Silicon.
+* **RNS/LXMF API usage is unverified against an installed version.**
+  `lxmf_transport.py` uses the documented public API (`RNS.Reticulum`,
+  `RNS.Identity`, `RNS.Transport.register_announce_handler`,
+  `LXMF.LXMRouter.register_delivery_identity`, `LXMF.LXMessage`,
+  `LXMRouter.announce`, `LXMF.display_name_from_app_data`). Upstream may
+  change these. `requirements.txt` is unpinned until a working version set is
+  recorded with `pip freeze`.
+
+## 2. Delivery and networking
+
+* **No delivery guarantee.** Delivery is best-effort. A report reaches a node
+  only if a chain of nodes holding it is, at some point, connected to that
+  node while the report is still unexpired.
+* **Store-and-forward is application-level, between direct neighbours only.**
+  Reticulum transport is disabled, so a node only forwards to peers whose
+  announces it hears directly on its own interfaces. Multi-hop delivery comes
+  from every node re-forwarding what it has stored (flooding). This is not
+  routed delivery to a chosen recipient.
+* **Flooding cost.** Every node offers every report to every neighbour. This
+  is fine for a handful of nodes and small reports. It does not scale to
+  large meshes or low-bandwidth links such as LoRa, where airtime limits
+  would apply. There is no rate limiting or bandwidth budgeting.
+* **LXMF propagation nodes are not used.** Offline buffering exists only in
+  each node's SQLite outbox. LXMF's own outbound queue gives up after its
+  built-in attempt limit. The app then retries up to 10 times, and resets the
+  budget when the peer announces again.
+* **Discovery latency depends on the announce interval.** The default is 30 s
+  for `run` and 2–3 s in the simulation. A peer is only used after its
+  announce has been heard. Fast announcing wastes bandwidth on real radio
+  links.
+* **Only explicit TCP interfaces are configured.** `AutoInterface` (IPv6
+  multicast discovery) is deliberately left out because it is unreliable on
+  phone hotspots and blocked on iOS without a special entitlement. Peers
+  therefore need a known `host:port`. Firewalls (macOS application firewall,
+  Windows Defender) may block the listening port.
+* **Star topology in the demo.** B is the TCP server and A and C are clients.
+  If B is down, A and C cannot talk at all.
+* **TCP server restart.** The simulation restarts B on the same port. If the
+  OS has not released the port yet, B's interface may fail to bind
+  (`panic_on_interface_error = No` keeps the process alive). Check
+  `sim/node_b.log` if step 4 times out.
+* **Unvalidated LXMF signatures are accepted.** If a message arrives before
+  the sender's announce has been heard, LXMF cannot validate its signature.
+  Such messages are still ingested, with a warning in the log, so that
+  reports are not lost. The content is unverified community data either way.
+
+## 3. Data, trust and security
+
+* **Reports are unauthenticated community claims.** Anyone running a node can
+  create any report. Report content, `created_at` and `hop_trail` are not
+  signed end-to-end. LXMF signs each hop's message, but relays can rewrite
+  the report. Labels are self-chosen, so they can collide or be spoofed.
+* **Hop-trail loop prevention uses labels.** A node skips a peer whose label
+  is already in the trail, and rejects a report that already contains its own
+  label. Two nodes that share a label will wrongly suppress each other's
+  traffic. Unique labels are the operator's responsibility.
+* **No spam or flood protection.** A malicious node can fill neighbours'
+  databases with many valid reports. Limits exist only per report (280 chars,
+  2048 bytes, 16 hops, 7-day lifetime). There are no per-peer or per-store
+  quotas.
+* **Identity keys are stored unencrypted** in `<node_dir>/identity`, and the
+  SQLite database is unencrypted on disk.
+* **Clock skew.** Offline devices drift. `created_at` up to 10 min in the
+  future is tolerated. Expiry uses the *receiver's* clock, so a node with a
+  fast clock drops reports early and one with a slow clock keeps them longer.
+* **De-duplication history is lost on purge.** After an expired report is
+  purged, its `id` is forgotten. A re-sent copy is still rejected because it
+  is expired, and a node also rejects any report that already lists its own
+  label.
+* **No edit or revoke.** A report cannot be updated or withdrawn once sent.
+  It disappears only when it expires.
+
+## 4. Platform risks (from research, not yet tested)
+
+* **iOS:** no background Python daemon. Native packaging of
+  `rns`/`cryptography` is high-friction without a paid developer account. The
+  planned approach is a browser UI served by a nearby node, plus the QR
+  fallback (later phases).
+* **Android:** prototyping is expected via Termux. Android may kill
+  background processes (Doze), and packaging (python-for-android/Buildozer)
+  from Apple Silicon needs Docker or CI.
+* **Stock phones cannot mesh over radio by themselves.** Without a shared
+  Wi-Fi network or hotspot, or external LoRa hardware (RNode), there is no
+  cross-platform radio link between iPhone, Android and laptops.
+
+## 5. Out of scope for Phase 1
+
+Frontend/UI, offline maps and navigation, QR code fallback, propagation
+nodes, LoRa/RNode interfaces, mobile packaging, end-to-end report signing,
+and multi-device field testing.

@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "going-dark"
+version = "0.1.0"
+description = "Going Dark Phase 1: offline emergency reports relayed over Reticulum/LXMF (prototype)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+# Networking stack. Core model/storage/relay code uses only the standard library.
+dependencies = [
+    "rns",
+    "lxmf",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.setuptools]
+packages = ["going_dark"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: starts real Reticulum/LXMF node processes on localhost (simulation)",
+]
